@@ -7,6 +7,8 @@ import {
   type Theme as NavigationTheme,
   Stack,
   useFocusEffect,
+  useNavigation,
+  useRoute,
 } from "expo-router";
 import {
   type ReactNode,
@@ -14,14 +16,15 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
-import { isStill, landsOnRoot, STILL_PARAM } from "@/features/links/landing";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { isStill, landsOnRoot, STILL_PARAM, withConversationUnder } from "@/features/links/landing";
 import { needsHeaderBlur, pushOnce } from "@/lib/nav";
-import { IconButton } from "./IconButton";
 import { useTheme } from "./theme";
 
 /**
@@ -128,6 +131,17 @@ function useScrollUnderBar(): NativeStackNavigationOptions {
 }
 
 /**
+ * The window's side insets as a screen's padding (ADR 0212): the controls the iPhone Duo's outer display keeps on its
+ * right, a notch in landscape. A screen's content stays clear of them while its color still fills behind them; on a
+ * portrait iPhone they are zero. A screen that places its own controls by these insets (an agent's computer, the
+ * image viewer, a presentation) takes none here.
+ */
+export function useSideInsets() {
+  const { left, right } = useSafeAreaInsets();
+  return useMemo(() => ({ paddingLeft: left, paddingRight: right }), [left, right]);
+}
+
+/**
  * A tab's stack root, for a large title the screen draws (`LargeTitleScreen`: on Android, and on iOS where art stands
  * behind the bar): a clear bar whose title fades in on scroll. A tab root under the system's large title (iOS) sets
  * the system's bar over these, as the pushed screens do: under this clear bar the system's large title stayed expanded
@@ -135,6 +149,7 @@ function useScrollUnderBar(): NativeStackNavigationOptions {
  */
 export function useLargeTitleOptions(): NativeStackNavigationOptions {
   const { colors } = useTheme();
+  const side = useSideInsets();
   return useMemo<NativeStackNavigationOptions>(
     () => ({
       headerShown: true,
@@ -144,9 +159,9 @@ export function useLargeTitleOptions(): NativeStackNavigationOptions {
       headerLargeTitleEnabled: false,
       headerTitleStyle: { color: colors.ink },
       headerTintColor: colors.ink,
-      contentStyle: { backgroundColor: colors.bg },
+      contentStyle: { backgroundColor: colors.bg, ...side },
     }),
-    [colors],
+    [colors, side],
   );
 }
 
@@ -170,6 +185,7 @@ export function TabStack({ title }: { title: string }) {
  */
 export function CoverTabStack({ title }: { title: string }) {
   const { colors } = useTheme();
+  const side = useSideInsets();
   const options = useMemo<NativeStackNavigationOptions>(
     () => ({
       headerShown: true,
@@ -179,9 +195,9 @@ export function CoverTabStack({ title }: { title: string }) {
       headerLargeTitleEnabled: false,
       headerTitleStyle: { color: colors.ink },
       headerTintColor: colors.ink,
-      contentStyle: { backgroundColor: colors.bg },
+      contentStyle: { backgroundColor: colors.bg, ...side },
     }),
-    [colors],
+    [colors, side],
   );
   return (
     <Stack screenOptions={options}>
@@ -193,12 +209,13 @@ export function CoverTabStack({ title }: { title: string }) {
 /**
  * A pushed screen (conversation, mission, agent, delete account): native bar, back chevron only, the
  * edge swipe back, the platform's push animation. Opaque by default (lists and composers lay out below
- * it); `PushedHeader` switches a screen to a bar its content scrolls under. On Android the back button is a
- * round plate floating like iOS 26's glass one (the toolbar's own arrow sat bare on the bar).
+ * it); `PushedHeader` switches a screen to a bar its content scrolls under. The back button is each system's own:
+ * iOS's chevron, Android's toolbar arrow (its own room before the title, its own ripple and label).
  */
 export function usePushedOptions(): NativeStackNavigationOptions {
   const { colors, reducedMotion } = useTheme();
   const { t } = useTranslation();
+  const side = useSideInsets();
   const backTitle = t("mobile.common.back");
   return useMemo<NativeStackNavigationOptions>(
     () => ({
@@ -216,21 +233,10 @@ export function usePushedOptions(): NativeStackNavigationOptions {
       gestureEnabled: true,
       // From the right on both platforms (Android's default rises from below); a cross-fade with less motion.
       animation: reducedMotion ? "fade" : "slide_from_right",
-      contentStyle: { backgroundColor: colors.bg },
-      ...plateBack(backTitle),
+      contentStyle: { backgroundColor: colors.bg, ...side },
     }),
-    [colors, backTitle, reducedMotion],
+    [colors, backTitle, reducedMotion, side],
   );
-}
-
-/** Android's back button: a round plate (the toolbar's own arrow hidden); iOS keeps the system's. */
-function plateBack(label: string): NativeStackNavigationOptions {
-  if (Platform.OS !== "android") return {};
-  return {
-    headerBackVisible: false,
-    headerLeft: ({ canGoBack }) =>
-      canGoBack ? <IconButton icon="back" label={label} plate onPress={() => goBack()} /> : null,
-  };
 }
 
 /**
@@ -257,6 +263,27 @@ export function landOn(href: Href) {
 export function LandOn({ href }: { href: Href }) {
   useFocusEffect(useCallback(() => landOn(href), [href]));
   return null;
+}
+
+/**
+ * A thread's screen puts its conversation under it when it came from anywhere else (`withConversationUnder`), once:
+ * the stack is reset with the same routes and that one more, so nothing on screen moves or loads again. `threadId`
+ * null (not a thread, or not known yet to be one a conversation holds): nothing yet.
+ */
+export function useConversationUnder(channelId: string, threadId: string | null) {
+  const navigation = useNavigation();
+  const route = useRoute();
+  const done = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as soon as it is a thread
+  useEffect(() => {
+    if (!threadId || done.current) return;
+    done.current = true;
+    const state = navigation.getState();
+    const routes = state && withConversationUnder(state.routes, route.key, channelId, threadId);
+    if (!routes) return;
+    // No `stale: false`: the navigator gives the new route its key and keeps the others as they are.
+    navigation.dispatch({ type: "RESET", payload: { index: state.index + 1, routes } });
+  }, [threadId]);
 }
 
 /**

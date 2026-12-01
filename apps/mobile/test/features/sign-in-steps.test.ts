@@ -7,12 +7,12 @@ const src = (file: string) => readFileSync(join(import.meta.dir, "../../src", fi
 const flat = (file: string) => src(file).replace(/\s+/g, " ");
 
 describe("the screens before the app never leave anyone without a way on", () => {
-  test("the e-mail step: with the keyboard put away, Continue stands in for its return key", () => {
+  test("the e-mail step: Continue is on screen with the keyboard up or down, gray until the address is whole", () => {
     const flow = flat("features/auth/AuthFlow.tsx");
-    expect(flow).toContain("const keyboardUp = useKeyboardState((state) => state.isVisible);");
-    // Continue, spinning while the lookup runs, only while the keyboard (and its blue key) is away.
+    // Never hidden behind whether the keyboard is up: spinning while the lookup runs, off until the address is whole.
+    expect(flow).not.toContain("useKeyboardState");
     expect(flow).toContain(
-      '{keyboardUp ? null : ( <LastUsed on={lastWay === "email"}> <Button variant="primary" wide label={t("auth.flow.continue")} loading={pending}',
+      '<LastUsed on={lastWay === "email"}> <Button variant="primary" wide label={t("auth.flow.continue")} loading={pending} disabled={!ready} onPress={submit} /> </LastUsed>',
     );
   });
 
@@ -120,8 +120,28 @@ describe("the first run", () => {
     expect(flow).toContain("<ZoneSheet");
     const account = src("features/me/AccountPage.tsx");
     const sheet = account.slice(account.indexOf("export function ZoneSheet("), account.indexOf("function ZonePicker("));
-    expect(sheet).toContain("<Sheet");
-    expect(sheet).toContain("{shown ? <ZoneSheetRows value={value} query={query} onPick={onPick} /> : null}");
+    // The system's sheet with the app's look (`useSheetProps`, `SheetContent`), its list the sheet's scroll view.
+    expect(sheet).toContain("<TrueSheet");
+    expect(sheet).toContain("const props = useSheetProps({");
+    expect(sheet).toContain("scrollableRef={list}");
+    expect(sheet).toContain(
+      "{shown ? <ZoneSheetRows listRef={list} value={value} query={query} onPick={onPick} /> : null}",
+    );
     expect(sheet).toContain("<SearchField");
+  });
+
+  test("the time zone sheet's list is virtualized: several hundred zones never mount as it opens", () => {
+    const account = src("features/me/AccountPage.tsx");
+    const sheet = account.slice(account.indexOf("export function ZoneSheet("), account.indexOf("function ZonePicker("));
+    // A fixed height, as the list has none of its own to take, and the rows drawn as it scrolls.
+    expect(account).toContain("const ZONE_DETENTS: SheetDetent[] = [1];");
+    expect(sheet).toContain("detents: ZONE_DETENTS,");
+    expect(sheet).toContain("<FlatList");
+    expect(sheet).toContain("initialNumToRender={20}");
+    expect(sheet).not.toContain(".map(row)");
+    // Memoized rows with one stable pick.
+    expect(account).toContain("const ZoneRow = memo(function ZoneRow(");
+    expect(sheet).toContain("const pick = useCallback((zone: string) => pickRef.current(zone), []);");
+    expect(sheet).toContain("onPick={pick}");
   });
 });

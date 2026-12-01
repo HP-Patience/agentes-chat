@@ -8,6 +8,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useChannelActions } from "@/components/channel-actions";
 import { MenuEntries } from "@/components/DesktopMenus";
+import { ResolveButton } from "@/components/live/media/ResolveBits";
 import { useOrg } from "@/components/org-context";
 import { PinToDashboard } from "@/components/widgets/PinToDashboard";
 import {
@@ -18,6 +19,7 @@ import {
   selectedTextAt,
   tidy,
 } from "@/lib/context-menu";
+import { publicOrigin } from "@/lib/public-origin";
 import { useToast } from "@/lib/toast";
 import { CorrectionDialog } from "./MessageFeedback";
 import { DOWN, ReactButton, reactionOf, useEmojiLabels, useMessageReactions } from "./Reactions";
@@ -79,6 +81,7 @@ export function PersonMessageActions({
     <div className="ac-msg__actions" role="toolbar" aria-label={t("channel.actions", { name: authorName })}>
       <ReactButton onPick={(emoji) => reactions.toggle(reactionOf(emoji))} />
       <ReplyButton message={message} />
+      <ResolveButton message={message} />
       <MessageMoreMenu entries={more} />
     </div>
   );
@@ -87,7 +90,7 @@ export function PersonMessageActions({
 /**
  * A message's menu (lib/context-menu.ts), one list for its right click and its "…" (`more`): reactions with every
  * emoji, Responder, Copiar texto, Copiar link, Fixar mensagem, Salvar na wiki. With text selected in it, the
- * selection's own menu (Copiar, Responder; Salvar na wiki saves the selection). `touch` is the same menu for a tap on
+ * selection's own menu (Copiar, Responder; Salvar na wiki saves the selection). `touch` is the same menu for a long press on
  * touch, where it stands in for the bar, so an agent's reply (`feedback`) also has the bar's Não ajudou and Corrigir
  * resposta. `dialog` goes with the message. Fixar needs `post` (the server's rule) and a conversation that isn't
  * read only.
@@ -143,9 +146,7 @@ export function useMessageMenu(
       label: t("messageRefs.copy"),
       icon: "link",
       run: () =>
-        void copyText(messageLink(window.location.origin, org.id, message), () =>
-          toast.show(t("contextMenu.linkCopied")),
-        ),
+        void copyText(messageLink(publicOrigin(), org.id, message), () => toast.show(t("contextMenu.linkCopied"))),
     };
     const wiki = (text: string): MenuEntry => ({
       kind: "item",

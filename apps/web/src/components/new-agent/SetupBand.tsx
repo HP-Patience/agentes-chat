@@ -10,14 +10,14 @@ import {
   ProviderLogo,
   playAgentReaction,
   prefersReducedMotion,
+  useScrollEdges,
 } from "@agenteschat/ui";
 import { type CSSProperties, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar } from "@/components/AgentAvatar";
-import { ConnectorIcon } from "@/components/ConnectorCatalog";
+import { ConnectorIcon } from "@/components/ConnectorIcon";
 import { agentCoverOptions, facePool } from "@/components/Sky";
 import { useAgentThinks } from "@/hooks/useAgentThinks";
-import { useScrollEdges } from "@/lib/scroll-edges";
 import "./new-agent-card.css";
 
 /** How long its sky takes to go from night to day once it can think. */

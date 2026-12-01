@@ -27,7 +27,7 @@ import {
   TOOL_CALL,
 } from "@agenteschat/client/lib/audit";
 import { humanize } from "@agenteschat/client/lib/custom-tools";
-import { formatTime, whenAt } from "@agenteschat/client/lib/format";
+import { whenAt } from "@agenteschat/client/lib/format";
 import { can } from "@agenteschat/client/lib/permissions";
 import type { TFunction } from "i18next";
 import { Fragment, useEffect, useMemo, useState } from "react";
@@ -44,9 +44,11 @@ import {
   GroupedRow,
   type IconName,
   LineIcon,
+  Refreshing,
   SCREEN_X,
   SkeletonList,
   Text,
+  useRevealCount,
   useToast,
 } from "@/ui";
 import { router } from "@/ui/navigation";
@@ -80,7 +82,7 @@ const MARK_ICON: Record<AuditMark, IconName> = {
 };
 
 export function AuditScreen({ agentId: first = null }: { agentId?: string | null } = {}) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const when = useWhen();
   const dir = useDirectory();
   const { orgId, org } = useOrg();
@@ -90,7 +92,9 @@ export function AuditScreen({ agentId: first = null }: { agentId?: string | null
   const [agentId, setAgentId] = useState<string | null>(first);
   const audit = useAudit(orgId, auditQueryOf(show, agentId), admin);
   const rows = useMemo(() => audit.data?.pages.flatMap((p) => p.rows) ?? [], [audit.data]);
-  const days = useMemo(() => byDay(rows, when.day), [rows, when.day]);
+  // A screenful of rows while the page slides in, the rest once it is in (each row has a face to draw).
+  const reveal = useRevealCount();
+  const days = useMemo(() => byDay(rows.slice(0, reveal), when.day), [rows, reveal, when.day]);
   const agent = agentId ? dir.agentById.get(agentId) : undefined;
   // Every agent of the workspace (the log has those no one talks to), on the picker's own screen; the pick comes
   // back here at once. The pick's state goes when the log closes.
@@ -141,45 +145,48 @@ export function AuditScreen({ agentId: first = null }: { agentId?: string | null
               </GroupedList>
             </>
           ) : null}
-          {audit.isPending ? <SkeletonList rows={4} /> : null}
-          {audit.isError && !audit.data ? <LoadFailed onRetry={() => void audit.refetch()} /> : null}
-          {audit.isSuccess && rows.length === 0 ? (
-            show === "all" && !agentId ? (
-              <EmptyState
-                size="panel"
-                agent={look}
-                mood="deal"
-                title={t("mobile.empty.audit.title")}
-                subtitle={t("mobile.empty.audit.text")}
-              />
-            ) : (
-              <EmptyState
-                size="inline"
-                title={t("audit.emptyFiltered")}
-                action={
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    label={t("filters.clearAll")}
-                    onPress={() => {
-                      setShow("all");
-                      setAgentId(null);
-                    }}
-                  />
-                }
-              />
-            )
-          ) : null}
-          {days.map(([day, list]) => (
-            <Fragment key={day}>
-              <GroupedHeader>{day}</GroupedHeader>
-              <GroupedList>
-                {list.map((row) => (
-                  <AuditRowView key={row.id} row={row} time={formatTime(i18n.language, row.at)} />
-                ))}
-              </GroupedList>
-            </Fragment>
-          ))}
+          <Refreshing busy={audit.isPlaceholderData} label={t("common.loading")}>
+            {audit.isPending ? <SkeletonList rows={4} /> : null}
+            {audit.isError && !audit.data ? <LoadFailed onRetry={() => void audit.refetch()} /> : null}
+            {audit.isSuccess && rows.length === 0 ? (
+              show === "all" && !agentId ? (
+                <EmptyState
+                  size="panel"
+                  agent={look}
+                  mood="deal"
+                  title={t("mobile.empty.audit.title")}
+                  subtitle={t("mobile.empty.audit.text")}
+                />
+              ) : (
+                <EmptyState
+                  size="inline"
+                  title={t("audit.emptyFiltered")}
+                  action={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      label={t("filters.clearAll")}
+                      onPress={() => {
+                        setShow("all");
+                        setAgentId(null);
+                      }}
+                    />
+                  }
+                />
+              )
+            ) : null}
+            {days.map(([day, list]) => (
+              <Fragment key={day}>
+                <GroupedHeader>{day}</GroupedHeader>
+                <GroupedList>
+                  {list.map((row) => (
+                    // The list's kept clock format (`useWhen`), not a new one per row.
+                    <AuditRowView key={row.id} row={row} time={when.time(row.at)} />
+                  ))}
+                </GroupedList>
+              </Fragment>
+            ))}
+          </Refreshing>
           {audit.hasNextPage ? (
             <>
               <Gap />

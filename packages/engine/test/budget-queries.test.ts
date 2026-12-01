@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { currentQueryCount, eq, schema } from "@agenteschat/db";
+import { countQueries, currentQueryCount, eq, schema } from "@agenteschat/db";
+import { ProviderError } from "@agenteschat/providers";
 import {
   createChannel,
   createJobHandlers,
@@ -8,7 +9,9 @@ import {
   issueFromMessage,
   postPersonMessage,
   type StageTiming,
+  setWakeAtRunStart,
   updateIssue,
+  wakeForRuns,
 } from "../src";
 import { type Fixture, setup } from "./fixtures";
 import { until } from "./stream-fixtures";
@@ -16,6 +19,7 @@ import { until } from "./stream-fixtures";
 let f: Fixture;
 afterEach(async () => {
   enableCaches(false);
+  setWakeAtRunStart(false);
   await f?.close();
 });
 
@@ -23,7 +27,7 @@ afterEach(async () => {
  * Round-trip budget of the hot path (the database may be ~185 ms away): a mention run on warm caches, as a running
  * server makes it. Counts SQL statements; transaction BEGIN/COMMIT are not counted. Raise these only on purpose.
  */
-async function mentionRun(options: { askAgent?: boolean } = {}) {
+async function mentionRun(options: { askAgent?: boolean; sayNow?: boolean } = {}) {
   let beforeModel = -1;
   const statusPicked = new Set<string>();
   f = await setup({
@@ -71,7 +75,7 @@ async function mentionRun(options: { askAgent?: boolean } = {}) {
   return { beforeModel, total: p.total.queries, runId: p.runId };
 }
 
-test("claim → model request stays within 18 statements; a whole mention run within 39", async () => {
+test("claim → model request stays within 18 statements; a whole mention run within 40", async () => {
   const run = await mentionRun();
   // 11 since every agent has a budget (ADR 0026): the call always reserves (one statement on the fast path).
   // 12 since the run stores the brain it runs with (ADR 0053 §10).
@@ -95,11 +99,13 @@ test("claim → model request stays within 18 statements; a whole mention run wi
   // calls and its how-tos (2), in the background after the reply; and the read before the model call above.
   // 38 with the background work read before the model call above.
   // 39 with the app language read before the model call above.
-  expect(run.total).toBeLessThanOrEqual(39);
+  // 40 since a turn's end puts back what a tool boundary handed it that its executor never confirmed (ADR 0112): one
+  // statement, so a message read mid-turn is never lost.
+  expect(run.total).toBeLessThanOrEqual(40);
 });
 
 test("with tools, as every production run has them (find_agent among them): within 24 before the model call, 46 in all", async () => {
-  const run = await mentionRun({ askAgent: true });
+  const run = await mentionRun({ askAgent: true, sayNow: true });
   // 4 more, all for the tool list and the prompt: who is behind the run (2, the Tool Gateway's policy), the connectors
   // it lacks (1) and whether the person may talk to agents ("# Your team", 1, beside the context's other reads).
   // 20 with the open requests it can withdraw (`withdraw_request`, one statement for its help, secrets and questions).
@@ -132,7 +138,11 @@ test("the run keeps its stage profile in its own column, for the operator's anal
     (kept as { stages: StageTiming[] }[] | undefined)?.map((p) => p.stages.map((s) => s.stage));
   expect(stages(row?.profiles)).toEqual([["claim", "context", "model#1", "turn_end#1", "persist", "events"]]);
   // When the claim ended, beside its stages: an ISO time, not a stage.
-  const [kept] = (row?.profiles ?? []) as { endedAt: string }[];
+  const [kept] = (row?.profiles ?? []) as { endedAt: string; stages: StageTiming[] }[];
+  // The context stage keeps its steps, back to back, inside its own time.
+  const context = kept?.stages[1];
+  expect(context?.parts?.map((s) => s.stage)).toEqual(["tools_granted", "ai_state", "checks", "build"]);
+  expect(context?.parts?.reduce((n, s) => n + s.ms, 0)).toBeLessThanOrEqual((context?.ms ?? 0) + 0.5);
   expect(new Date(kept?.endedAt ?? "").toISOString()).toBe(kept?.endedAt ?? "");
   expect(row?.transcript?.profiles).toBeUndefined();
   const steps = await f.db
@@ -140,4 +150,26 @@ test("the run keeps its stage profile in its own column, for the operator's anal
     .from(schema.agentRunSteps)
     .where(eq(schema.agentRunSteps.runId, run.runId));
   expect(steps.some((s) => "profile" in s.data)).toBe(false);
+});
+
+test("a run that fails before its last stage keeps the time after its last mark as an end stage", async () => {
+  f = await setup({ reply: () => new ProviderError("refused by the provider", false, 400) });
+  await postPersonMessage({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, f.general.id, { body: "@dev hi" });
+  await drainOutbox(f.db, f.handlers);
+  const [row] = await f.db
+    .select({ status: schema.agentRuns.status, profiles: schema.agentRuns.profiles })
+    .from(schema.agentRuns);
+  const [kept] = (row?.profiles ?? []) as { stages: StageTiming[] }[];
+  expect(row?.status).toBe("failed");
+  expect(kept?.stages.map((s) => s.stage)).toEqual(["claim", "context", "end"]);
+});
+
+test("WAKE_AT_RUN_START: the mention run keeps its budget, and an agent on the API costs no statement more warm", async () => {
+  setWakeAtRunStart(true);
+  const run = await mentionRun();
+  expect(run.beforeModel).toBeLessThanOrEqual(18);
+  expect(run.total).toBeLessThanOrEqual(40);
+  // The posts above left the agent and the standing in the caches: its run asks no computer, and reads nothing.
+  const { queries } = await countQueries(() => wakeForRuns(f.db, f.org.id, [f.agent.id]));
+  expect(queries).toBe(0);
 });

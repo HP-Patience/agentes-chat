@@ -104,6 +104,7 @@ export const SF_SYMBOLS: Record<IconName, { sf: SFSymbolName; fill?: SFSymbolNam
   replyTo: { sf: "arrowshape.turn.up.left", fill: "arrowshape.turn.up.left.fill" },
   swap: { sf: "arrow.left.arrow.right" },
   updown: { sf: "chevron.up.chevron.down" },
+  grip: { sf: "line.3.horizontal" },
   up: { sf: "arrow.up" },
   wallet: { sf: "wallet.bifold", fill: "wallet.bifold.fill" },
   book: { sf: "book", fill: "book.fill" },
@@ -156,7 +157,7 @@ export function sfSymbolOf(name: IconName, filled = false): SFSymbolName | null 
  */
 export const SF_POINT_SCALE = 0.72;
 
-/** The colors of the system's own Settings tiles (iOS, the same names on Android): one per subject. */
+/** A tile's subject, named after the system's Settings colors; `IconTile` paints each in an agent color (`TILE_COLORS`). */
 export type TileTint =
   | "red"
   | "orange"
@@ -174,8 +175,8 @@ export type TileTint =
 
 /**
  * A row's tile color by its icon, fixed, as the system's Settings give each subject its own: the same icon has the
- * same color on every screen. Icons left out take the system's gray (the Settings' General); a destructive row is red
- * whatever its icon. The agent keeps the brand's blue, the only place the brand's color goes.
+ * same color on every screen. Icons left out take gray (graphite); a destructive row is red whatever its icon. The
+ * agent keeps the brand's own color (the workspace's accent when it has one).
  */
 export const TILE_TINTS: Partial<Record<IconName, TileTint>> = {
   // Alerts, removing, stopping.
@@ -183,6 +184,8 @@ export const TILE_TINTS: Partial<Record<IconName, TileTint>> = {
   trash: "red",
   stop: "red",
   mute: "red",
+  // The calendar, as the system's own Calendar app.
+  calendar: "red",
   // What asks for attention or moves things along.
   flag: "orange",
   bolt: "orange",
@@ -235,7 +238,6 @@ export const TILE_TINTS: Partial<Record<IconName, TileTint>> = {
   pullRequest: "blue",
   // Time and night.
   clock: "indigo",
-  calendar: "indigo",
   moon: "indigo",
   // Thinking.
   brain: "purple",
@@ -251,4 +253,8 @@ export const TILE_TINTS: Partial<Record<IconName, TileTint>> = {
   book: "brown",
   // Ours.
   agent: "agent",
+  // Files made in the Drive: each kind its own color, as the system gives each of its apps.
+  spreadsheet: "teal",
+  slides: "orange",
+  canvas: "cyan",
 };

@@ -7,8 +7,6 @@ import {
   agentTones,
   cloudAt,
   cx,
-  drawSprite,
-  EYE,
   formingField,
   HEADER_AREA,
   headerField,
@@ -17,7 +15,6 @@ import {
   Logo,
   mix,
   PixelSky,
-  parseColor,
   pixelBurst,
   pixelOf,
   SKY_TONES,
@@ -440,32 +437,6 @@ export function CardSky({ color }: { color: AgentColor }) {
   );
 }
 
-/**
- * The top of a suggested connector in the catalog: a soft pixel sky in the brand's own color (the
- * ink's sky when the brand has none), fading into the card.
- */
-export function ConnectorSky({ brand }: { brand: string | null }) {
-  return (
-    <span className="catalog-feat__sky" aria-hidden="true">
-      <PixelSky
-        options={{
-          pixel: 3,
-          surface: "--raised",
-          palette: (bg) =>
-            brand
-              ? [bg, mix(bg, brand, 0.1), mix(bg, brand, 0.22), mix(bg, brand, 0.36), mix(bg, brand, 0.52)]
-              : softTones("sky", bg),
-          light: 0,
-          base: (u, v, tt) => {
-            const fade = Math.max(0, 1 - v);
-            return fade * (0.35 + 0.35 * u + 0.06 * S(u * 6 + tt * 0.4));
-          },
-        }}
-      />
-    </span>
-  );
-}
-
 /** The whole app loading (the workspace's first load): the sky rises and agents pass through it. */
 export function BootSplash() {
   const { t } = useTranslation();
@@ -517,48 +488,6 @@ export function prepareBurst(from: HTMLElement): () => void {
 }
 
 /* ---------- Sidebar ---------- */
-
-/** Behind a working agent's row: a light sweep in its color, stronger on the right. */
-export function AgentTrail({ color }: { color: AgentColor }) {
-  return (
-    <span className="sidebar__trail" aria-hidden="true">
-      <PixelSky
-        options={{
-          pixel: 3,
-          surface: "--side",
-          palette: (bg) => softTones(color, bg),
-          light: 0,
-          base: (u, _v, tt) => {
-            const p = ((tt * 0.42) % 1.6) - 0.3;
-            const d = u - (1 - p);
-            return Math.min(0.6, 0.3 * u * u * u + 0.26 * Math.exp(-(d * d) / 0.018) * (0.4 + 0.6 * u));
-          },
-        }}
-      />
-    </span>
-  );
-}
-
-/** Behind a working agent's icon in the rail: a soft pulse in its color. */
-export function AgentGlow({ color }: { color: AgentColor }) {
-  return (
-    <span className="sidebar__glow" aria-hidden="true">
-      <PixelSky
-        options={{
-          pixel: 2,
-          surface: "--side",
-          palette: (bg) => softTones(color, bg),
-          light: 0,
-          base: (u, v, tt) => {
-            const dx = (u - 0.5) * 2;
-            const dy = (v - 0.5) * 2;
-            return 0.9 * Math.exp(-(dx * dx + dy * dy) / (0.42 + 0.12 * S(tt * 3)));
-          },
-        }}
-      />
-    </span>
-  );
-}
 
 /** The sky rising from the sidebar's bottom: fuller the more agents are working. No pixel agents (product decision: they drew the eye for nothing). */
 export function SidebarHorizon({ working, total }: { working: number; total: number }) {
@@ -731,102 +660,6 @@ export function OnboardingHorizon({ progress, clear }: { progress: number; clear
   return (
     <span className="onb__horizon" aria-hidden="true">
       <PixelSky options={opts} />
-    </span>
-  );
-}
-
-/**
- * Behind the onboarding on a wide window, where the rail is a card in the middle of the window (onboarding.css): the
- * agents' sky as the whole window's horizon, low and in soft tones, with no agents of its own (Lodi stands on the
- * card's). Hidden below that width, where it draws nothing.
- */
-export function OnboardingStageSky() {
-  const opts: SkyOptions = {
-    pixel: 4,
-    surface: "--pane",
-    // On a dark window the soft tones climb to the sky's light blue, far louder than in light: there it stops at the
-    // surface's mix at 42%, as quiet as the light one.
-    palette: (bg) => {
-      const tones = softTones("sky", bg);
-      const [r, g, b] = parseColor(bg);
-      return r * 0.3 + g * 0.59 + b * 0.11 < 128 ? tones.slice(0, 4) : tones;
-    },
-    light: 0.04,
-    base: (u, v, tt) => {
-      const s = Math.max(0, (v - 0.05) / 0.95);
-      const e = s * s * (3 - 2 * s);
-      return 0.78 * e + 0.05 * S(u * 9 + tt * 0.3) * e + 0.03 * S(u * 23 - tt * 0.2) * e;
-    },
-  };
-  return (
-    <span className="onb__stage-sky" aria-hidden="true">
-      <PixelSky options={opts} />
-    </span>
-  );
-}
-
-/**
- * The onboarding's progress at the top of the rail: a strip of pixel sky that fills as steps get done, with a pixel
- * agent walking at its front. `progress` is 0..1.
- */
-export function OnboardingProgress({ progress }: { progress: number }) {
-  const target = Math.max(0, Math.min(1, progress));
-  const reduced = usePrefersReducedMotion();
-  const level = useRef({ now: target, target });
-  level.current.target = target;
-  if (reduced) level.current.now = target;
-  const body = pixelOf(spriteTone("sky"));
-  const eye = pixelOf(EYE);
-  const opts: SkyOptions = {
-    pixel: 3,
-    surface: "--sunken",
-    light: 0,
-    palette: (bg) => {
-      const [r, g, b] = parseColor(bg);
-      const dark = r * 0.3 + g * 0.59 + b * 0.11 < 128;
-      const sky = dark ? ["#0f56c4", "#2b74e6", "#4b93ff", "#78b4ff"] : ["#a6cfff", "#78b4ff", "#4b93ff", "#2b74e6"];
-      return [bg, mix(bg, "#78b4ff", dark ? 0.1 : 0.14), ...sky];
-    },
-    // Called once per frame, before the field: eases the fill toward the target.
-    blobs: () => {
-      const l = level.current;
-      l.now += (l.target - l.now) * 0.06;
-      return [];
-    },
-    base: (u, v, t) => {
-      const now = level.current.now;
-      // What is still to go is the bare track: no dotted fill, and no lit first column before a step is done.
-      if (now < 0.01 || u > now) return 0;
-      const head = Math.max(0, 1 - (now - u) * 12);
-      return Math.min(1, 0.45 + 0.4 * v + 0.08 * S(u * 22 + t * 1.2) + 0.2 * head);
-    },
-    after: (f) => {
-      const now = level.current.now;
-      if (now < 0.01) return;
-      const x = Math.max(0, Math.min(f.w - 9, Math.round(now * f.w) - 6));
-      drawSprite(f, x, Math.round((f.h - 9) / 2), 1, body, eye, f.t % 3.6 > 3.46);
-    },
-  };
-  return (
-    <span className="onb__progress-sky" aria-hidden="true">
-      <PixelSky options={opts} />
-    </span>
-  );
-}
-
-/** Behind the team asleep until its plan (the onboarding's last step): the agents' sky, rising from the card. */
-export function TeamAsleepSky() {
-  return (
-    <span className="onb__plan-sky" aria-hidden="true">
-      <PixelSky
-        options={{
-          pixel: 4,
-          surface: "--raised",
-          palette: (bg) => softTones("sky", bg),
-          light: 0,
-          base: (u, v, tt) => 0.18 + 0.62 * v + 0.04 * S(u * 5 + tt * 0.4),
-        }}
-      />
     </span>
   );
 }

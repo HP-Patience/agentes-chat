@@ -88,3 +88,42 @@ Copying an export prompt into another app and pasting its reply back breaks on e
 ## Addendum (2026-11-06): changing what was imported
 
 The second pass of a migration is changing what came over. `update_skill` (a skill's body and description, as a new version, through `updateSkill`) and `update_agent` (role, name and look, through `updateAgent` and `setAgentAppearance`) join `manage`, audited as `apps.updated` and limited like the creations. Every permission stays the person's, and `create_skill` still never overwrites.
+
+## Addendum (2026-11-16): the wiki, for scripts that keep pages current
+
+A team keeps its knowledge in Markdown notes elsewhere (a git repository edited in Obsidian) and a script mirrors them into the wiki, so agents get the right page in their runs. The import makes a page once and never updates one that exists, a personal token opens only `/mcp`, and `/mcp` had no wiki: the script signed in as a member with a stored password and called the app's own API, which changes between versions (ADR 0056) and can't be scoped or revoked like a token.
+
+1. **Five tools** (`packages/engine/src/apps/wiki-tools.ts`, `APP_WIKI_TOOL_NAMES`). With `read`: `list_wiki_pages` (the pages the person sees, most recently changed first, without their text: slug, title, folder, version, who changed each one last and when; `folder` keeps a folder and its subfolders, `updated_since` the pages changed since a time; 1 to 100 a call, an offset cursor tied to its filters) and `read_wiki_page` (by slug, earlier slug, title or id: the text, version, folder, tags, `locked` and `can_edit`, which is the save's own checks: `edit_wiki`, the lock, the editors). With `manage`: `create_wiki_page` (title, text, folder, tags), `update_wiki_page` (the text, the tags or both, with `base_version`) and `delete_wiki_page` (to the trash, for 30 days). Reading comes with every connection, as the other reads do; writing the wiki is managing, like creating agents, so `write` (sending tasks) doesn't bring it.
+2. **As the person, through the web app's calls.** Each tool calls what `routes/app/wiki.ts` calls (`listWikiPages`, `getWikiPage`, `createWikiPage`, `updateWikiPage`, `deleteWikiPage`) with the person as the `WikiActor`, so a page's audience, its folder's, its editors, a lock and `edit_wiki` decide as they do in the app. A page outside the person's audience isn't listed, and reading, changing or trashing it is "You don't have access to this page" (`wiki.no_access`); off the editors' list it is `wiki.edit_limited`; a title whose address a page the person doesn't see holds takes the next free address, so a create never confirms a hidden title. `listWikiPages` gained `updatedSince` and `offset`, and orders by id among pages saved at the same instant (an import's batch shares one), so a list read in pages holds still.
+3. **Optimistic saves, answered with facts.** A `base_version` behind the page saves nothing and is an error result that starts `version_conflict:` and carries `{"code":"version_conflict","current_version":N}`, as `send_to_agent` carries `retry_after`. The same text and tags save no version (`changed: false`). A title in use by a page the person sees comes back as `existing: true`, unchanged, with its version (as an import's items do, addendum of 2026-11-02 §3), so a script that creates what it finds missing never makes a second page.
+4. **Audit, history, limits.** Each write is audited as the person with the app's name, `apps.created`, `apps.updated` (with `changed` and the version) or `apps.deleted`, target `wiki_page`, beside the engine's own `wiki.page_*` row. The version records the app in its note, with no migration: "through Vault sync: edited" (`noteThroughApp`), as an agent's says "by Theo, at Walter's request: edited"; `wikiNoteDetail` reads the action under either, so the history shows "editou" in every language as before. Writes are limited to 60 a minute and 1,000 a day per person and workspace, across their apps (`mcp:wiki:*`), apart from the creations' 30 and 300: a vault of a few hundred notes syncs on its first day, and the connection's own 5,000 requests a day still hold.
+5. **Text others wrote.** The page's text comes back as `untrusted_text`, fenced and cleaned of hidden characters like every read tool's, up to the page's 200,000 characters; titles, folders and tags are cleaned too. A page written back from what was read loses those characters (an emoji joined by U+200D splits in two).
+6. **The consent page says it.** "See the agents, channels and wiki pages you see" for every access, and under `manage` "Write wiki pages and move them to the trash as you". English and Portuguese changed; the other languages follow them through the translation tools (ADR 0122).
+7. **Left out.** Renaming and moving (a sync sends a renamed note as a new page and trashes the old one), restoring from the trash, and changing who sees a page: those stay in the app. A notice for pages an app writes: the history and the audit already say who wrote it through which app, and `app_created`'s words for a page would be new in every language. The help page's list of tools, which every language keeps the same. A page past `/mcp`'s 128 KiB request cap can't be written through it.
+
+## Addendum (2026-11-26): `propose_first_agents`, and a workspace waiting for its first plan
+
+The new onboarding asks the person's own AI for their first agents (ADR 0264): it connects here, finds the repetitive
+tasks that take most of their time and sends three options, of which the person picks one in agentes.chat. That runs
+before Checkout, while a new Cloud workspace is on the `payment` hold (ADR 0079), which refused the sign-in and every
+tool.
+
+1. **The tool** (`packages/engine/src/apps/first-agents-tool.ts`, `APP_FIRST_AGENT_TOOL_NAMES`). `propose_first_agents`
+   takes `firstAgentsInput` (ADR 0264 §2): `about` and 1 to 3 options, each a name, role, why, tasks, apps, routine (its
+   words and its cron), first-day deliveries and instructions. It creates nothing: it keeps the proposal for the person
+   the connection acts as, through `saveFirstAgents`, audited with the app's name and limited to 10 an hour, and answers
+   `{ received, pickIn, options, next }`, `pickIn` being `/onboarding` for an owner whose onboarding is open and the
+   workspace otherwise. Since it only stores something for the caller, it is listed under `read`, so every connection
+   has it. Its description says, without directing the model, that nothing is created and the person picks in
+   agentes.chat; `appsInstructions` names it.
+
+2. **The hold exemption.** A workspace whose only refusal is waiting for its first plan (`waitsForPlan`: the billing
+   hold `payment`, shown, not being deleted) takes the consent (`consentView` no longer marks it paused, `decideConsent`
+   allows it) and personal tokens (`createPersonalToken`), through `workRefusalBeforePlan`. Its connections' principal
+   keeps a refusal, worded for the wait ("waits for its first plan… propose_first_agents is the one tool that works"),
+   with `stillOpen: ["propose_first_agents"]`: that tool runs, every other one answers with the refusal as before, and
+   the instructions say so. A suspension, a deletion, the `unpaid` and `ended` holds and every trust hold refuse as
+   before. Once the plan starts the refusal goes, and the connection made during the onboarding keeps working.
+
+3. **The apps.** The import's way in (`aiAppImport`) still says the workspace is held: its `manage` tools are refused
+   until the plan. The onboarding's ask has its own helper (`aiAppAsk`), open on the `payment` hold.

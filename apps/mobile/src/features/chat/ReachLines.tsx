@@ -1,9 +1,11 @@
 import {
   type Agent,
   type AgentAudience,
+  type Channel,
+  channelsQuery,
   type ForeignMailbox,
   type Message,
-  useChannels,
+  useApi,
   useWidenAudience,
 } from "@agenteschat/client";
 import {
@@ -14,29 +16,35 @@ import {
   canEditAudience,
   modeOf,
   opensOthersPlan,
+  othersPrivateAgent,
   unavailableNotice,
   widenQuestion,
 } from "@agenteschat/client/lib/audience";
 import { errorText } from "@agenteschat/client/lib/errors";
+import { firstName } from "@agenteschat/client/lib/format";
 import { agentGrammar } from "@agenteschat/client/lib/grammar";
 import { type ReachEntry, reachKey, reachOf, reachOpens } from "@agenteschat/client/lib/reach";
+import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, StyleSheet, View } from "react-native";
 import { useOrg } from "@/providers/org";
 import { Button, LineIcon, ROW_CARD_INSET, RowAction, Text, useTheme, useToast } from "@/ui";
+import { useOpenDm } from "../new/useOpenDm";
 import { useOrgId } from "../shared/hooks";
+import { roleIdsOf } from "../shared/owner";
 import { tapHaptic } from "../shared/parts";
 import { boldRuns } from "./actions";
 import { ConsultPairRow, useConsultById } from "./ConsultGroup";
-import { useCardTop, useMessageCardCorners, useRhythm } from "./look";
+import { useCardTop, useMessageCardFrame } from "./look";
 import { useRowDirectory, useRowMeId, useRowRoles } from "./row-data";
 
 const LIST_GAP = 8;
 
 /**
  * On the phone, under an agent's message, every agent it @named that its mention didn't wake (`meta.reach`): one
- * outside the conversation got it by direct message (the two agents' pair row, opening their conversation), one it couldn't call
+ * outside the conversation got it by direct message (the quote of the two agents' talk, opening their conversation), one it couldn't call
  * says why, and the agent's owner can let that person talk to it. The receipts' card, as the team actions' rows
  * beside it (TeamChecks.tsx): a sunken fill here stood apart from the raised cards under the same reply.
  */
@@ -47,38 +55,29 @@ export function ReachLines({ message: m }: { message: Message }) {
   if (m.author.type !== "agent" || list.length === 0) return null;
   return (
     <View style={[styles.list, cardTop]}>
-      {list.map((e, i) => (
-        <Row key={e.agentId} entry={e} above={list[i - 1]} channelId={m.channelId} authorId={m.author.id ?? ""} />
+      {list.map((e) => (
+        <Row key={e.agentId} entry={e} channelId={m.channelId} authorId={m.author.id ?? ""} />
       ))}
     </View>
   );
 }
 
-function Row({
-  entry: e,
-  above,
-  channelId,
-  authorId,
-}: {
-  entry: ReachEntry;
-  above: ReachEntry | undefined;
-  channelId: string;
-  authorId: string;
-}) {
+function Row({ entry: e, channelId, authorId }: { entry: ReachEntry; channelId: string; authorId: string }) {
   const { t } = useTranslation();
-  const rhythm = useRhythm();
   const { colors } = useTheme();
-  const cardCorners = useMessageCardCorners();
+  const card = useMessageCardFrame();
   const orgId = useOrgId();
+  const api = useApi();
   const dir = useRowDirectory();
-  const channel = useChannels(orgId).data?.find((c) => c.id === channelId);
+  // Only this conversation's name from the channel list: the list is read again for a message anywhere.
+  const nameIn = useCallback((all: Channel[]) => all.find((c) => c.id === channelId)?.name ?? null, [channelId]);
+  const channelName = useQuery({ ...channelsQuery(api, orgId), select: nameIn }).data;
   // A DM isn't in the channel list: "in this conversation".
-  const place = channel ? t("reach.inChannel", { name: channel.name }) : t("reach.inHere");
+  const place = typeof channelName === "string" ? t("reach.inChannel", { name: channelName }) : t("reach.inHere");
   const agent = dir.agentById.get(e.agentId);
   const g = agentGrammar(agent?.name ?? `@${e.handle}`);
   const handed = Boolean(e.consultationId);
   const talk = useConsultById(channelId, reachOpens(e) ? e.consultationId : undefined);
-  const talkAbove = useConsultById(channelId, above && reachOpens(above) ? above.consultationId : undefined);
   const runs = boldRuns(t(reachKey(e) as "reach.handed", { ...g, place }) as string);
   const detail = [
     !handed && e.outside ? t("reach.outside", { place }) : null,
@@ -86,21 +85,11 @@ function Row({
   ]
     .filter(Boolean)
     .join(" · ");
-  // Handed to it by direct message: the two agents talking, as the pair row that opens their conversation.
-  // Under another such line they stack as one group, as the list's quiet lines do: the part gap between them, past
-  // the room the one above keeps under it and the list's own gap.
-  if (talk)
-    return (
-      <ConsultPairRow
-        askerId={authorId}
-        channelId={channelId}
-        items={[talk]}
-        inline
-        gap={talkAbove ? rhythm.part - (rhythm.turn - rhythm.part) - LIST_GAP : undefined}
-      />
-    );
+  // Handed to it by direct message: the two agents' row, as a reply's, opening their conversation. Under another such
+  // row they stack with the list's own gap.
+  if (talk) return <ConsultPairRow askerId={authorId} channelId={channelId} items={[talk]} />;
   return (
-    <View style={[styles.one, { backgroundColor: colors.raised, borderColor: colors.line2 }, cardCorners]}>
+    <View style={[styles.one, card.style]}>
       <View style={styles.head}>
         <LineIcon name={handed ? "chat" : "info"} size={15} color={colors.muted} variant="small" />
         <View style={styles.words}>
@@ -116,7 +105,7 @@ function Row({
             )}
           </Text>
           {detail ? (
-            <Text variant="caption" tone="faint" numberOfLines={1} style={styles.detail}>
+            <Text variant="footnote" tone="faint" numberOfLines={1} style={styles.detail}>
               {detail}
             </Text>
           ) : null}
@@ -148,8 +137,9 @@ export function AllowTalkAction({ agent, userId }: { agent: Agent; userId: strin
   const ask = useWidenAsk(agent);
   const person = dir.memberById.get(userId)?.name;
   const audience = audienceWith(agent, userId);
-  if (!person || !audience || !me || modeOf(agent) === "everyone" || !canEditAudience(org ?? undefined, agent, me))
-    return null;
+  // Who holds the role that answers for it changes it too (ADR 0085, addendum of 2026-11-21).
+  const mine = me ? canEditAudience(org ?? undefined, agent, me, roleIdsOf(dir.memberById, me)) : false;
+  if (!person || !audience || !me || modeOf(agent) === "everyone" || !mine) return null;
   const g = agentGrammar(agent.name);
   return (
     <RowAction
@@ -178,10 +168,12 @@ export function LetMeTalkButton({ agent }: { agent: Agent }) {
   const orgId = useOrgId();
   const { org } = useOrg();
   const me = useRowMeId();
+  const dir = useRowDirectory();
   const toast = useToast();
   const save = useWidenAudience(orgId, agent.id);
   const ask = useWidenAsk(agent);
-  const audience = me ? audienceWithMe(org ?? undefined, agent, me) : null;
+  // Holding the role that answers for it, I may let myself in as its owner (ADR 0085, addendum of 2026-11-21).
+  const audience = me ? audienceWithMe(org ?? undefined, agent, me, roleIdsOf(dir.memberById, me)) : null;
   if (!audience) return null;
   const g = agentGrammar(agent.name);
   return (
@@ -206,13 +198,40 @@ export function LetMeTalkButton({ agent }: { agent: Agent }) {
 }
 
 /**
- * In place of the composer, in a conversation with an agent that doesn't answer me (who manages agents opens it): why,
- * and "Quero falar com ele" when I may let myself in.
+ * In place of the composer, in a conversation with an agent that doesn't answer me: a teammate's private agent that
+ * wrote me says whose it is, with the way to its owner (ADR 0085 addendum of 2026-11-29); otherwise (who manages agents opens
+ * it) why, and "Quero falar com ele" when I may let myself in.
  */
 export function AgentLocked({ agent }: { agent: Agent }) {
   const { t } = useTranslation();
   const dir = useRowDirectory();
   const roles = useRowRoles();
+  const openDm = useOpenDm();
+  const owner =
+    othersPrivateAgent(agent) && !agent.ownerRoleId && agent.ownerUserId
+      ? dir.memberById.get(agent.ownerUserId)
+      : undefined;
+  if (owner) {
+    const name = firstName(owner.name);
+    return (
+      <View style={styles.locked}>
+        <Text variant="small" tone="muted" style={styles.lockedText}>
+          {t("audience.worksFor", { ...agentGrammar(agent.name), owner: name })}
+        </Text>
+        <View style={styles.letIn}>
+          <Button
+            variant="primary"
+            size="sm"
+            label={t("audience.messageOwner", { owner: name })}
+            onPress={() => {
+              tapHaptic();
+              openDm({ userId: owner.userId }, { push: true });
+            }}
+          />
+        </View>
+      </View>
+    );
+  }
   const notice = audienceNotice(
     t,
     agent,
@@ -314,10 +333,10 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     ...ROW_CARD_INSET,
     borderWidth: StyleSheet.hairlineWidth,
-    borderTopLeftRadius: 14,
+    borderTopLeftRadius: 6,
     borderTopRightRadius: 14,
     borderBottomRightRadius: 14,
-    borderBottomLeftRadius: 6,
+    borderBottomLeftRadius: 14,
   },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
   words: { flexShrink: 1, minWidth: 0 },

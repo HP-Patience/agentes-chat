@@ -1,13 +1,12 @@
 import { useTranslation } from "react-i18next";
 import { RefreshControl } from "react-native";
 import { STORED } from "@/lib/storage";
-import { Button, LargeTitleScreen, SkeletonList } from "@/ui";
+import { Button, SkeletonList } from "@/ui";
 import { router } from "@/ui/navigation";
 import { LoadFailed } from "../shared/FirstUse";
 import { usePullRefresh } from "../shared/hooks";
 import { PushedLargeTitle } from "../shared/PushedLargeTitle";
 import { TeamSkyEmpty } from "../shared/TeamSkyEmpty";
-import { useTabHeader } from "../shared/tabHeader";
 import { ConversationItem } from "./ConversationRowView";
 import { CollapsibleSection, useCollapsedSections } from "./HomeSection";
 import { THREAD_SECTIONS, threadRows, threadSections } from "./logic";
@@ -17,17 +16,17 @@ import { useConversationRows, useRowFacts } from "./useRows";
 const LIVE_ROWS = 8;
 
 /**
- * Threads, the second tab, named as its tab is: like the home, under the native large title with Você and "+" in
- * the bar, the sections Missões and Threads (collapsible, remembered) in Conversas' rows, each with its faint line
- * ("Missão · #produto") over the name and its state as words (amber for what waits on you, the orbit for who
- * works); what is closed sits at the end of its section. What waits on you is in Atividade,
- * not repeated here. Loading: rows of its own shape. Empty: the sky with the team, and the way to the conversations.
- * `pushed`: the same list pushed from You › Work, with the back button in its bar, where a personal workspace
- * (ADR 0159) keeps it instead of a tab.
+ * Threads: threads and missions, a screen pushed over the tabs (`/conversations/threads`) from You › Work or a link to
+ * them, in a team's workspace and a personal one alike; the tab bar has the Drive in their place (ADR 0035, addendum of
+ * 2026-11-29). Under the native large title with the back button in its bar, the sections Missões and
+ * Threads (collapsible, remembered) in Conversas' rows, each with its faint line ("Missão · #produto") over the name
+ * and its state as words (amber for what waits on you, the orbit for who works); what is closed sits at the end of its
+ * section. What waits on you is in Caixa, not repeated here. Loading: rows of its own shape. Empty: the sky with the
+ * team, and the way to the conversations. One pane on every screen: a row pushes its thread or mission, on a large
+ * screen too (ADR 0212), where the list keeps to the readable column.
  */
-export function ThreadsScreen({ pushed = false }: { pushed?: boolean }) {
+export function ThreadsScreen() {
   const { t } = useTranslation();
-  const header = useTabHeader();
   // Rows kept while nothing in them changes, their words worked out once here: a row redraws only when its own did.
   const list = useConversationRows();
   const factsOf = useRowFacts();
@@ -36,8 +35,11 @@ export function ThreadsScreen({ pushed = false }: { pushed?: boolean }) {
   const sections = threadSections(rows);
   const pull = usePullRefresh(() => list.refetch());
   let live = 0;
-  const body = (
-    <>
+  return (
+    <PushedLargeTitle
+      title={t("mobile.threads.title")}
+      refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} />}
+    >
       {list.loading ? (
         // The sections as they will stand (closed if closed, no count until known): nothing moves when rows land.
         <>
@@ -79,7 +81,6 @@ export function ThreadsScreen({ pushed = false }: { pushed?: boolean }) {
             <CollapsibleSection
               key={s.key}
               title={t(`mobile.threads.section.${s.key}`)}
-              count={s.rows.length}
               collapsed={off}
               onToggle={() => toggle(s.key)}
             >
@@ -96,20 +97,6 @@ export function ThreadsScreen({ pushed = false }: { pushed?: boolean }) {
           );
         })
       )}
-    </>
-  );
-  if (pushed)
-    return (
-      <PushedLargeTitle
-        title={t("mobile.threads.title")}
-        refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} />}
-      >
-        {body}
-      </PushedLargeTitle>
-    );
-  return (
-    <LargeTitleScreen title={t("mobile.threads.title")} {...header} pull={pull}>
-      {body}
-    </LargeTitleScreen>
+    </PushedLargeTitle>
   );
 }

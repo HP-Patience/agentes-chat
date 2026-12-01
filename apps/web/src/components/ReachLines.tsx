@@ -4,7 +4,7 @@ import {
   type ForeignMailbox,
   type Message,
   useAddChannelMember,
-  useChannels,
+  useChannelName,
   useWidenAudience,
 } from "@agenteschat/client";
 import {
@@ -15,16 +15,19 @@ import {
   opensOthersPlan,
   widenQuestion,
 } from "@agenteschat/client/lib/audience";
+import { firstName } from "@agenteschat/client/lib/format";
 import { agentGrammar } from "@agenteschat/client/lib/grammar";
 import { can } from "@agenteschat/client/lib/permissions";
 import { type ReachEntry, reachKey, reachOf, reachOpens } from "@agenteschat/client/lib/reach";
 import { joinsChannels } from "@agenteschat/client/lib/right-hand";
 import { Button, Dialog, DialogFooter, Icon } from "@agenteschat/ui";
+import { useNavigate } from "@tanstack/react-router";
 import { type SyntheticEvent, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { ConsultPairRow, useConsultById } from "@/components/ConsultGroup";
 import { useOrg } from "@/components/org-context";
 import { useDirectory } from "@/hooks/useDirectory";
+import { useMyRoleIds } from "@/hooks/useMyRoleIds";
 import { useToast } from "@/lib/toast";
 import "./agent-actions.css";
 
@@ -37,11 +40,11 @@ import "./agent-actions.css";
 export function ReachLines({ message }: { message: Message }) {
   const { t } = useTranslation();
   const { org } = useOrg();
-  const channel = useChannels(org.id).data?.find((c) => c.id === message.channelId);
+  const channelName = useChannelName(org.id, message.channelId);
   const list = reachOf(message.meta);
   if (message.author.type !== "agent" || list.length === 0) return null;
   // A DM isn't in the channel list: "in this conversation", and nobody can be added to it.
-  const place = channel ? t("reach.inChannel", { name: channel.name }) : t("reach.inHere");
+  const place = channelName !== undefined ? t("reach.inChannel", { name: channelName }) : t("reach.inHere");
   return (
     // biome-ignore lint/a11y/useSemanticElements: a labelled group inside a message, not a fieldset
     <div className="ag-rcs ag-rcs--stack" role="group" aria-label={t("reach.group")}>
@@ -52,7 +55,7 @@ export function ReachLines({ message }: { message: Message }) {
           authorId={message.author.id ?? ""}
           channelId={message.channelId}
           place={place}
-          addable={!!channel}
+          addable={channelName !== undefined}
         />
       ))}
     </div>
@@ -76,7 +79,6 @@ function ReachRow({
   const { t } = useTranslation();
   const { org } = useOrg();
   const dir = useDirectory(org.id);
-  const toast = useToast();
   const add = useAddChannelMember(org.id);
   const agent = dir.agentById.get(e.agentId);
   const g = agentGrammar(agent?.name ?? `@${e.handle}`);
@@ -99,10 +101,8 @@ function ReachRow({
         className="ag-rc__btn"
         disabled={add.isPending || add.isSuccess}
         onClick={() =>
-          add.mutate(
-            { channelId, member: { agentId: e.agentId } },
-            { onSuccess: () => toast.show(t("reach.added", { name: g.name })) },
-          )
+          // No toast: the conversation's own line says who joined, for everyone.
+          add.mutate({ channelId, member: { agentId: e.agentId } })
         }
       >
         {t("reach.add")}
@@ -152,7 +152,8 @@ export function AllowTalkButton({ agent, userId, className }: { agent: Agent; us
   const asks = useWidenAsk(agent);
   const person = dir.memberById.get(userId)?.name;
   const audience = audienceWith(agent, userId);
-  if (!person || !audience || modeOf(agent) === "everyone" || !canEditAudience(org, agent, me.user.id)) return null;
+  const mine = canEditAudience(org, agent, me.user.id, dir.rolesOf(me.user.id));
+  if (!person || !audience || modeOf(agent) === "everyone" || !mine) return null;
   const g = agentGrammar(agent.name);
   return (
     <>
@@ -173,16 +174,43 @@ export function AllowTalkButton({ agent, userId, className }: { agent: Agent; us
 }
 
 /**
+ * In place of the composer, in the DM a teammate's agent that doesn't answer me wrote me in (ADR 0085 addendum of
+ * 2026-11-29): whose it is, and the way to its owner. Looks like an archived thread's note.
+ */
+export function WorksForNote({ agent, owner }: { agent: Agent; owner: { userId: string; name: string } }) {
+  const { t } = useTranslation();
+  const { org } = useOrg();
+  const navigate = useNavigate();
+  const name = firstName(owner.name);
+  return (
+    <div className="agent-owner-note" role="note">
+      <span>{t("audience.worksFor", { ...agentGrammar(agent.name), owner: name })}</span>
+      <Button
+        size="sm"
+        variant="primary"
+        icon="message"
+        onClick={() =>
+          void navigate({ to: "/org/$orgId/dm/person/$userId", params: { orgId: org.id, userId: owner.userId } })
+        }
+      >
+        {t("audience.messageOwner", { owner: name })}
+      </Button>
+    </div>
+  );
+}
+
+/**
  * "Quero falar com ele": who manages agents (or owns it) lets themselves into an agent that keeps them out. Nothing
  * when it answers them already. On someone else's plan it asks first (`useWidenAsk`).
  */
 export function LetMeTalkButton({ agent }: { agent: Agent }) {
   const { t } = useTranslation();
   const { org, me } = useOrg();
+  const myRoleIds = useMyRoleIds();
   const toast = useToast();
   const save = useWidenAudience(org.id, agent.id);
   const asks = useWidenAsk(agent);
-  const audience = audienceWithMe(org, agent, me.user.id);
+  const audience = audienceWithMe(org, agent, me.user.id, myRoleIds);
   if (!audience) return null;
   const g = agentGrammar(agent.name);
   return (

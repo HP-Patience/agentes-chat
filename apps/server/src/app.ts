@@ -1,4 +1,11 @@
-import { hostLook, isAgentesCloud, MisconfiguredError, normalizeHost, requestLocale } from "@agenteschat/engine";
+import {
+  hostLook,
+  isAgentesCloud,
+  MisconfiguredError,
+  normalizeHost,
+  requestLocale,
+  ValidationError,
+} from "@agenteschat/engine";
 import { helpDocsUrl } from "@agenteschat/i18n/help";
 import { appLocale } from "@agenteschat/i18n/locale";
 import type { AgentesModule, Edition, ModuleContext } from "@agenteschat/modules";
@@ -11,26 +18,33 @@ import installScript from "../../../install.sh" with { type: "text" };
 import { registerAppLinks } from "./app-links";
 import { authHandler, signInPageUrl } from "./auth";
 import { apiBodyLimit } from "./http/body-limit";
-import { errorPages } from "./http/error-page";
+import { compressJson } from "./http/compress";
+import { errorPages, isPageRequest } from "./http/error-page";
 import { apiError, domainErrorResponse, routeOf, validationHook } from "./http/errors";
+import { isLoopbackHost } from "./http/native-hosts";
+import { busyResponse } from "./load-shed";
 import { createLogger, type Logger, loggedPath } from "./logger";
 import { ownHosts } from "./operator/hosts";
 import { directPushSenders, relayServeSender } from "./push-senders";
+import { timeRoutes } from "./route-times";
 import { accessRoutes } from "./routes/app/access";
 import { accountRoutes } from "./routes/app/account";
 import { actionRoutes } from "./routes/app/actions";
 import { agentImportRoutes } from "./routes/app/agent-imports";
+import { agentProxyRoutes } from "./routes/app/agent-proxies";
 import { agentRoutes } from "./routes/app/agents";
 import { approvalRoutes } from "./routes/app/approvals";
 import { appRoutes } from "./routes/app/apps";
 import { artifactRoutes } from "./routes/app/artifacts";
 import { auditRoutes } from "./routes/app/audit";
 import { billingRoutes } from "./routes/app/billing";
+import { bootRoutes } from "./routes/app/boot";
 import { browserRoutes } from "./routes/app/browser";
 import { browserProfileRoutes } from "./routes/app/browser-profiles";
 import { calendarRoutes } from "./routes/app/calendar";
 import { channelRoutes } from "./routes/app/channels";
 import { chatRoutes } from "./routes/app/chat";
+import { codeSessionRoutes } from "./routes/app/code-sessions";
 import { connectorRoutes } from "./routes/app/connectors";
 import { customConnectorRoutes } from "./routes/app/connectors-custom";
 import { type AppDeps, agentDetailsGate, readOnlyWhileDeleting } from "./routes/app/context";
@@ -40,9 +54,11 @@ import { desktopRoutes } from "./routes/app/desktop";
 import { deviceWaitRoutes } from "./routes/app/device-waits";
 import { dmRoutes } from "./routes/app/dms";
 import { feedbackRoutes, registerFeedbackFiles, registerFeedbackInbox } from "./routes/app/feedback";
+import { firstAgentRoutes } from "./routes/app/first-agents";
 import { gifKeyRoutes } from "./routes/app/gif-key";
 import { gifRoutes } from "./routes/app/gifs";
 import { imageRoutes } from "./routes/app/images";
+import { integrationAppRoutes } from "./routes/app/integration-apps";
 import { inviteRoutes } from "./routes/app/invites";
 import { issueRoutes } from "./routes/app/issues";
 import { jevRoutes } from "./routes/app/jev";
@@ -70,6 +86,8 @@ import { surfaceRoutes } from "./routes/app/surfaces";
 import { teamWeekRoutes } from "./routes/app/team-week";
 import { telemetryRoutes } from "./routes/app/telemetry";
 import { threadRoutes } from "./routes/app/threads";
+import { thumbRoutes } from "./routes/app/thumbs";
+import { toolLabelRoutes } from "./routes/app/tool-labels";
 import { vaultRoutes } from "./routes/app/vault";
 import { speechKeyRoutes, voiceRoutes } from "./routes/app/voice";
 import { waitingRoutes } from "./routes/app/waiting";
@@ -81,10 +99,12 @@ import {
   registerNativeRoutes,
 } from "./routes/desktop";
 import { deviceAppRoutes, registerConnectLinkInfo, registerConnectScripts } from "./routes/devices";
+import { registerFonts } from "./routes/fonts";
 import { registerGitProxy } from "./routes/git";
 import { githubAppRoutes, registerGitHubAppWebhook } from "./routes/github-app";
 import { registerHealth } from "./routes/health";
 import { registerInstance } from "./routes/instance";
+import { registerIntegrationApi } from "./routes/integration-api";
 import { machineAppRoutes, registerMachinePublicRoutes } from "./routes/machines";
 import { type AppsRouteOptions, registerAppsRoot, registerOauthRoutes } from "./routes/oauth";
 import { pushRelayRoutes } from "./routes/push-relay";
@@ -99,6 +119,8 @@ export interface AppOptions {
   pingDatabase: () => Promise<void>;
   /** True once the server is shutting down: `/api/health` answers 503. */
   draining?: () => boolean;
+  /** Why this process is overloaded now (`watchLoad`), or null: the apps' reads (and `/api/health?load=1`) answer 503. */
+  overloaded?: () => string | null;
   /** Needed when modules register routes. */
   moduleContext?: ModuleContext;
   /** Database, auth and adapters. Without them only system routes are mounted (some tests). */
@@ -117,6 +139,7 @@ export interface AppOptions {
  *
  * Layout:
  * - `/api/health`         health probe
+ * - `/api/fonts/*`        public: the fonts live files use, their `@font-face` CSS and files (ADR 0220)
  * - `/api/instance`       public: what this server is, for the phone and desktop apps choosing a server
  * - `/api/auth/*`         Better Auth (sign-up, sign-in, sessions, OAuth callbacks)
  * - `/api/app/*`          private API of the web and phone apps (cookie session + CSRF, ADR 0035)
@@ -125,11 +148,13 @@ export interface AppOptions {
  * - `/api/git/*`          git proxy for agents' computers (their own credential, ADR 0024)
  * - `/api/machines/*`     connected computers' runner: device-code connection, uploads, install.sh, a connect link's info (ADR 0025, 0036)
  * - `/api/desktop/*`      public: the desktop app's latest build and its download (ADR 0036)
- * - `/api/native/*`       public: the packages that run agentes.chat without Docker, for the installer (ADR 0060)
+ * - `/api/native/*`       public: the packages that run agentes.chat without Docker, for the installer (ADR 0060);
+ *                         `/api/native/here-id` is answered in front of the app by a native server only (ADR 0265 §4)
  * - `/api/hooks/*`        public: a webhook routine's own address (its chosen methods, ADR 0106)
  * - `/api/waitlist`       public: join the waiting list and confirm the email (the landing page, only with LANDING_URL)
  * - `/api/partners/waitlist` public: join the partner program's waiting list (the landing page, only with LANDING_URL)
  * - `/api/oauth/*`        public: the OAuth 2.1 authorization server for AI apps (ADR 0119)
+ * - `/api/v1/*`           public: integration apps' API, `agi_` bearer tokens only (ADR 0251)
  * - `/api/push-relay/v1/*` other installations' phone pushes, server to server (only with PUSH_RELAY_SERVE, ADR 0152)
  * - `/mcp`                AI apps' MCP endpoint, bearer tokens only (ADR 0119); `/.well-known/oauth-*` its discovery
  * - `/api/ws`             WebSocket (real-time)
@@ -156,6 +181,7 @@ export function createApp(options: AppOptions) {
     description: "Session cookie set by `/api/auth/sign-in/*`.",
   });
 
+  registerFonts(api);
   registerHealth(api, {
     version,
     // agentes.chat itself runs the self-host image: its apps must still hide what only a self-hosted server has.
@@ -163,12 +189,13 @@ export function createApp(options: AppOptions) {
     modules: options.modules.map((m) => m.name),
     pingDatabase: options.pingDatabase,
     draining: options.draining,
+    overloaded: options.overloaded,
   });
 
   if (options.services) {
-    const { auth, config, db } = options.services;
+    const { auth, db } = options.services;
     const handleAuth = authHandler(auth, db);
-    const serverError = signInPageUrl(config.PUBLIC_URL, { error: "server_error" });
+    const serverError = signInPageUrl({ error: "server_error" });
     api.on(["GET", "POST"], "/auth/*", async (c) => {
       const res = await handleAuth(c.req.raw);
       // A browser's own navigation that failed on our side (an OAuth callback): the sign-in page says so, never an
@@ -185,6 +212,11 @@ export function createApp(options: AppOptions) {
     api.use("/app/organizations/:orgId/agents/:agentId/:part", agentDetailsGate(deps));
     api.use("/app/organizations/:orgId/*", readOnlyWhileDeleting(deps));
     api.route("/app", accountRoutes(deps));
+    // A workspace's first screen in one read, each part through its own route on this app (ADR 0268).
+    api.route(
+      "/app",
+      bootRoutes(deps, async (request) => app.request(request)),
+    );
     api.route("/app", accessRoutes(deps));
     api.route("/app", agentRoutes(deps));
     api.route("/app", chatRoutes(deps));
@@ -205,9 +237,11 @@ export function createApp(options: AppOptions) {
     api.route("/app", questionRoutes(deps));
     api.route("/app", browserRoutes(deps));
     api.route("/app", browserProfileRoutes(deps));
+    api.route("/app", agentProxyRoutes(deps));
     api.route("/app", desktopRoutes(deps));
     api.route("/app", notificationRoutes(deps));
     api.route("/app", waitingRoutes(deps));
+    api.route("/app", toolLabelRoutes(deps));
     api.route("/app", pushRoutes(deps));
     api.route("/app", secretRoutes(deps));
     api.route("/app", vaultRoutes(deps));
@@ -217,12 +251,15 @@ export function createApp(options: AppOptions) {
     api.route("/app", billingRoutes(deps));
     api.route("/app", referralRoutes(deps));
     api.route("/app", artifactRoutes(deps));
+    api.route("/app", thumbRoutes(deps));
     api.route("/app", liveRoutes(deps));
     // Pictures on canvases (ADR 0197): the image models, requests and Try again.
     api.route("/app", imageRoutes(deps));
     api.route("/app", issueRoutes(deps));
     api.route("/app", threadRoutes(deps));
     api.route("/app", missionRoutes(deps));
+    // Code sessions (ADR 0215): a request in its own worktree on the agent's computer, with its conversation.
+    api.route("/app", codeSessionRoutes(deps));
     api.route("/app", wikiRoutes(deps));
     api.route("/app", routineRoutes(deps));
     api.route("/app", calendarRoutes(deps));
@@ -236,6 +273,8 @@ export function createApp(options: AppOptions) {
     api.route("/app", planUsageRoutes(deps));
     api.route("/app", personUsageRoutes(deps));
     api.route("/app", teamWeekRoutes(deps));
+    // The first agents a person's own AI proposes on the onboarding (ADR 0264).
+    api.route("/app", firstAgentRoutes(deps));
     api.route("/app", dashboardRoutes(deps));
     api.route("/app", telemetryRoutes(deps));
     api.route("/app", problemReportRoutes(deps));
@@ -246,6 +285,9 @@ export function createApp(options: AppOptions) {
     api.route("/app", voiceRoutes(deps));
     api.route("/app", surfaceRoutes(deps));
     api.route("/app", webhookAdminRoutes(deps));
+    // Integration apps (ADR 0251): Settings › Integrations, and their own public API.
+    api.route("/app", integrationAppRoutes(deps));
+    registerIntegrationApi(api, deps);
     api.route("/app", githubAppRoutes(deps));
     registerOauthRoutes(api, deps, { version, fetchDocument: options.appsFetchDocument });
     registerWebhookReceiver(api, deps);
@@ -315,6 +357,16 @@ export function createApp(options: AppOptions) {
 
   const app = new OpenAPIHono();
   app.onError((error, c) => {
+    // A typed-in address refused for being on a private network says so in the log too: a self-hoster who meant
+    // to reach it sees which host and which settings allow it (ADR 0210).
+    if (error instanceof ValidationError && error.code === "url.internal") {
+      log.warn("outbound address refused: private network", {
+        host: error.params?.host,
+        route: routeOf(c),
+        orgId: c.req.param("orgId"),
+        allowWith: "OUTBOUND_ALLOW_HOSTS or OUTBOUND_ALLOW_CIDRS",
+      });
+    }
     const mapped = domainErrorResponse(error, c);
     if (mapped) return mapped;
     log.error("unhandled error", {
@@ -334,7 +386,12 @@ export function createApp(options: AppOptions) {
   });
   // Ties a request's failure in the log to its report, and to what the client saw (`X-Request-Id`).
   app.use("/api/*", requestId());
+  // Each route's p95 over the minute, on the operator's `GET /vitals` (`route-times.ts`, `process-health.ts`).
+  app.use("/api/*", timeRoutes);
   app.use("/api/*", apiBodyLimit);
+  // The apps' JSON gzipped (`http/compress.ts`): registered before the middlewares that finish an answer, so it sees
+  // the answer as it leaves. Only the app's API: the operator's has its own listener.
+  app.use("/api/app/*", compressJson);
   // Security headers on every response: the app may not be framed (clickjacking of approval, merge and deploy
   // cards), <base> is pinned to our own origin, and HSTS is sent where the instance is served over TLS. `frame-src`
   // keeps a frame on our pages from navigating itself to another site with what it holds: an agent's page has no
@@ -346,7 +403,10 @@ export function createApp(options: AppOptions) {
     const h = c.res.headers;
     if (!h.has("x-frame-options")) h.set("x-frame-options", "DENY");
     if (!h.has("content-security-policy")) h.set("content-security-policy", APP_CSP);
-    if (httpsPublicUrl && !h.has("strict-transport-security")) h.set("strict-transport-security", "max-age=63072000");
+    // Never on a loopback address: a native server's own window opens it over http there (ADR 0265 §5).
+    if (httpsPublicUrl && !h.has("strict-transport-security") && !isLoopbackHost(c.req.header("host"))) {
+      h.set("strict-transport-security", "max-age=63072000");
+    }
   });
   // A CDN in front may cache by the path's extension, whatever the type: without this, a private
   // answer at a path that ends like a file (a skill's `data.csv`) would be served to anyone asking.
@@ -355,7 +415,18 @@ export function createApp(options: AppOptions) {
     if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "no-store");
   });
   // A link a person opens in a browser that the API refuses: our page, never the JSON on screen (ADR 0157).
-  app.use("/api/*", errorPages(options.services?.config.PUBLIC_URL));
+  app.use("/api/*", errorPages());
+  // A late event loop or slow database: the apps' reads wait for a calmer moment (or, behind a proxy, another
+  // process); writes carry on. A full socket count turns new sockets away only.
+  const overloaded = options.overloaded;
+  if (overloaded) {
+    app.use("/api/app/*", async (c, next) => {
+      // A link a person opened (a provider's OAuth return with its one-time code, a download, an invite) is no read.
+      const read = c.req.method === "GET" && !isPageRequest(c.req.raw.headers, "GET");
+      const why = read ? overloaded() : null;
+      return why && why !== "sockets" ? busyResponse() : next();
+    });
+  }
   app.route("/api", api);
   if (options.services) {
     registerConnectScripts(app, { log, ...options.services });
@@ -386,7 +457,9 @@ export function createApp(options: AppOptions) {
   );
 
   if (options.webDir) {
-    const assets = serveStatic({ root: options.webDir });
+    // The build writes each script and stylesheet compressed beside it (apps/web/scripts/compress-dist.ts): a server
+    // with nothing in front of it sends 1/4 of the bytes. Pages stay plain (their HTML is rewritten for a host).
+    const assets = serveStatic({ root: options.webDir, precompressed: true });
     // Client-side routing: unknown non-API paths render the web app.
     const spa = serveStatic({ root: options.webDir, path: "index.html" });
     const isApi = (path: string) => path.startsWith("/api/");
@@ -445,7 +518,9 @@ export function createApp(options: AppOptions) {
             ? "data-unknown-host"
             : null;
         if (mark) {
-          const page = (await c.res.text()).replace("<html", `<html ${mark}`);
+          let page = (await c.res.text()).replace("<html", `<html ${mark}`);
+          // The web app manifest (ADR 0249) installs the product's name and icon; a registered host wears its own.
+          if (mark === "data-host") page = page.replace(/<link rel="manifest"[^>]*>\s*/, "");
           c.res.headers.delete("content-length");
           // The address may be registered a moment later: nothing keeps this answer.
           if (mark === "data-unknown-host") c.res.headers.set("cache-control", "no-store");

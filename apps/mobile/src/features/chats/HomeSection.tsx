@@ -1,20 +1,31 @@
 import type { ReactNode } from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import Animated, { FadeIn, LayoutAnimationConfig, useAnimatedStyle, withTiming } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  FadeOut,
+  LayoutAnimationConfig,
+  LinearTransition,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming,
+} from "react-native-reanimated";
+import { TAB_BADGE } from "@/lib/nav";
 import { readValueSync, STORED, writeValue } from "@/lib/storage";
 import {
   Count,
   Disclosure,
+  haptics,
   Icon,
   IconButton,
   LIST_INSET,
+  motion,
   ROW_PRESS_DELAY,
   RowPressable,
   SCREEN_X,
   Text,
   useReducedMotion,
-  weights,
 } from "@/ui";
 import { useColors } from "../shared/hooks";
 import { HOME_SECTIONS, type HomeSection, parseCollapsed, toggleCollapsed } from "./logic";
@@ -22,7 +33,7 @@ import { HOME_SECTIONS, type HomeSection, parseCollapsed, toggleCollapsed } from
 /**
  * The sections the person collapsed, remembered across launches: Conversas' by default (Início's widgets, the pinned
  * strip, Recentes, the other channels; a key it no longer has is dropped), or another list's (`store`, `keys`: the
- * Threads tab's Missões and Threads; null `keys`: any ids, Agentes' groups).
+ * Threads list's Missões and Threads; null `keys`: any ids, Agentes' groups).
  */
 export function useCollapsedSections<K extends string = HomeSection>(
   store: string = STORED.homeCollapsed,
@@ -43,20 +54,112 @@ export function useCollapsedSections<K extends string = HomeSection>(
 }
 
 /**
- * A section of Conversas: the title, its count (medium, faint) and a chevron that
- * turns when collapsed; tapping the header collapses or opens it. No `count` while its rows load: a "0" that turns
- * into the real count a moment later is a number that lied.
+ * What changes place in a list travels there (a conversation that goes to the top with a new message, the sections
+ * under one that closes): a short glide on the ease for things that move on screen, done in `panel` time. A spring
+ * here (its long settle on every row and section a refresh resized) kept the whole home swaying.
+ */
+export const LIST_MOVE = LinearTransition.duration(motion.panel).easing(motion.easeInOut);
+
+/** A list's first rows fade in one after the other, this far apart; from the sixth on, together. */
+const LAND_GAP = 20;
+const LAND_ROWS = 6;
+const LAND_MS = 240;
+
+/**
+ * One row (or block) of a list. With `land` on its first render (the list's first load, `useFirstLoad`) it fades in
+ * where it stands, `index` rows after the first (rising into place too, a list of them read as a wave). It is a value we drive rather than an
+ * `entering`, because the sections skip their rows' entering when the list mounts; a row that mounts later is just
+ * there. With `moves` it travels to its new place when the list reorders or something above it changes size. Give it
+ * the row's key. With reduced motion it is a plain box. Only a row that lands (or comes in fresh) holds a value to
+ * drive (`LandingRow`): the rest, nearly all of a long list once it loaded, are plain boxes with no animation state.
+ */
+export function LandRow({
+  land = false,
+  fresh = false,
+  index = 0,
+  moves = false,
+  children,
+}: {
+  land?: boolean;
+  /** New since the person was last here (a team just made): it fades in once where it stands. */
+  fresh?: boolean;
+  index?: number;
+  moves?: boolean;
+  children: ReactNode;
+}) {
+  const reduced = useReducedMotion();
+  // Decided once, when the row mounts: later renders never replay it.
+  const [arrives] = useState(land && !reduced);
+  const comes = fresh && !reduced;
+  // A row already in place that turns fresh (its team made while Conversas was away) lands from then on: drawn again
+  // from nothing, as it fades in from nothing anyway. Once landing, it stays so (it never draws again for it).
+  const [lands, setLands] = useState(arrives || comes);
+  if (comes && !lands) setLands(true);
+  const layout = moves && !reduced ? LIST_MOVE : undefined;
+  if (lands)
+    return (
+      <LandingRow arrives={arrives} comes={comes} index={index} layout={layout}>
+        {children}
+      </LandingRow>
+    );
+  return <Animated.View layout={layout}>{children}</Animated.View>;
+}
+
+/** A row that lands: it fades in where it stands, `index` rows after the first (`LandRow`). */
+function LandingRow({
+  arrives,
+  comes,
+  index,
+  layout,
+  children,
+}: {
+  arrives: boolean;
+  comes: boolean;
+  index: number;
+  layout: typeof LIST_MOVE | undefined;
+  children: ReactNode;
+}) {
+  const [delay] = useState(Math.min(index, LAND_ROWS) * LAND_GAP);
+  const shown = useSharedValue(arrives || comes ? 0 : 1);
+  useEffect(() => {
+    if (!arrives) return;
+    shown.set(withDelay(delay, withTiming(1, { duration: LAND_MS, easing: motion.easeOut })));
+  }, [arrives, delay, shown]);
+  useEffect(() => {
+    if (!comes) return;
+    shown.set(0);
+    shown.set(withDelay(delay, withTiming(1, { duration: LAND_MS, easing: motion.easeOut })));
+  }, [comes, delay, shown]);
+  const look = useAnimatedStyle(() => ({ opacity: shown.get() }));
+  return (
+    <Animated.View layout={layout} style={look}>
+      {children}
+    </Animated.View>
+  );
+}
+
+/**
+ * A section of Conversas: the title (20, semibold: a step over the rows' 17-point names, so a section reads above its
+ * rows) and a chevron that turns when collapsed; tapping the header collapses or opens it. No count of its rows beside
+ * the title (owner's decision: the titles stand alone); closed, an unread count still says what waits in it.
  */
 export function CollapsibleSection({
   title,
-  count,
   collapsed,
   onToggle,
   menu,
+  mark,
+  kept,
+  unread,
   children,
 }: {
   title: string;
-  count?: number;
+  /** Closed, what still shows under the header (a sector's live agents and unread channels, ADR 0240). */
+  kept?: ReactNode;
+  /** Closed, its unread count beside the title; `hot` in red (a DM or a mention calls on me). */
+  unread?: { count: number; hot: boolean };
+  /** Before the title: a sector's mark (`RoleMark`), in Conversas' Setores. */
+  mark?: ReactNode;
   collapsed: boolean;
   onToggle: () => void;
   /**
@@ -72,14 +175,19 @@ export function CollapsibleSection({
     transform: [{ rotate: withTiming(collapsed ? "-90deg" : "0deg", { duration: reduced ? 0 : 200 }) }],
   }));
   return (
-    <View>
+    // The section travels when one above it closes or opens, instead of jumping there.
+    <Animated.View layout={reduced ? undefined : LIST_MOVE}>
       {/* A full-width row: it lights a beat after the finger lands, as the list's rows do (not when a scroll starts). */}
       <Pressable
         unstable_pressDelay={ROW_PRESS_DELAY}
         onPress={onToggle}
         {...(menu
           ? {
-              onLongPress: menu.onPress,
+              // Felt as the hold takes, as a row's menu is.
+              onLongPress: () => {
+                haptics.medium();
+                menu.onPress();
+              },
               delayLongPress: 380,
               accessibilityActions: [{ name: "menu", label: menu.label }],
               onAccessibilityAction: (e: { nativeEvent: { actionName: string } }) => {
@@ -92,10 +200,18 @@ export function CollapsibleSection({
         accessibilityState={{ expanded: !collapsed }}
         style={({ pressed }) => [styles.head, pressed && styles.pressed]}
       >
-        <Text variant="small" tone="ink" style={styles.title} accessibilityRole="header" numberOfLines={1}>
+        {mark}
+        <Text variant="title3" tone="ink" style={styles.title} accessibilityRole="header" numberOfLines={1}>
           {title}
         </Text>
-        {count === undefined ? null : <Count value={count} size={15} weight={weights.medium} color={c.faint} />}
+        {collapsed && unread && unread.count > 0 ? (
+          <Count
+            value={unread.count}
+            max={99}
+            inverted
+            {...(unread.hot ? { fill: TAB_BADGE.background, color: TAB_BADGE.text } : {})}
+          />
+        ) : null}
         <View style={styles.grow} />
         {menu ? (
           <View style={styles.menu}>
@@ -103,17 +219,31 @@ export function CollapsibleSection({
           </View>
         ) : null}
         <Animated.View style={chevron}>
-          <Icon name="chev" size={15} color={c.faint} />
+          <Icon name="chev" size={14} color={c.faint} />
         </Animated.View>
       </Pressable>
-      {/* Opened while the list shows, its rows fade in; open when the list mounts, they just show. */}
+      {/* Opened while the list shows, its rows fade in; open when the list mounts, they just show. Closed, they fade
+          out where they were while what is under the section comes up. */}
       <LayoutAnimationConfig skipEntering>
-        {collapsed ? null : (
-          <Animated.View entering={reduced ? undefined : FadeIn.duration(160)}>{children}</Animated.View>
+        {collapsed ? (
+          (kept ?? null)
+        ) : (
+          <Animated.View
+            entering={reduced ? undefined : FadeIn.duration(160)}
+            exiting={reduced ? undefined : FadeOut.duration(150)}
+          >
+            {children}
+          </Animated.View>
         )}
       </LayoutAnimationConfig>
-    </View>
+    </Animated.View>
   );
+}
+
+/** The hairline between a sector's agents and its channels (ADR 0240), from one side of the screen's margins to the other. */
+export function SectorLine() {
+  const c = useColors();
+  return <View style={[styles.sectorLine, { backgroundColor: c.separator }]} />;
 }
 
 /**
@@ -133,19 +263,20 @@ export function SeeAllRow({ label, onPress }: { label: string; onPress: () => vo
 }
 
 const styles = StyleSheet.create({
-  // The kit's `SectionHeader` box: the screen's sides (SCREEN_X), 24 above and 8 below (the rhythm in eights).
+  // The screen's sides (SCREEN_X), 28 above (one step between the home's blocks, from the right hand's field on) and 10
+  // below, over what the section holds.
   head: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingTop: 24,
+    paddingTop: 28,
     paddingHorizontal: SCREEN_X,
-    paddingBottom: 8,
+    paddingBottom: 10,
   },
   pressed: { opacity: 0.6 },
   title: { fontWeight: "600", flexShrink: 1 },
-  // The toolbar's 32 over the title's 20-point line: the header keeps its height.
-  menu: { marginVertical: -6 },
+  // The toolbar's 32 over the title's 25-point line: the header keeps its height.
+  menu: { marginVertical: -4 },
   grow: { flex: 1 },
   more: {
     flexDirection: "row",
@@ -156,4 +287,5 @@ const styles = StyleSheet.create({
     paddingRight: 16,
   },
   medium: { fontWeight: "500" },
+  sectorLine: { height: StyleSheet.hairlineWidth, marginHorizontal: SCREEN_X, marginVertical: 4 },
 });

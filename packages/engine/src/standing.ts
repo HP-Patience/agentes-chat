@@ -21,6 +21,7 @@ const {
   users,
   sessions,
   pushDevices,
+  liveActivityDevices,
   organizationMembers,
   machineProvisioning,
   rightHandSeats,
@@ -260,6 +261,17 @@ export const heldOrg = sql<boolean>`(${organizations.standing} = 'suspended' or 
 /** A workspace that waits for its first plan: a person owns one at a time (ADR 0079 §2). */
 export const waitsForPlan = (s: WorkspaceStanding) => isBillingHold(s) && s.reason === "payment" && !s.deletionDueAt;
 
+/**
+ * `workRefusal`, sparing a workspace that only waits for its first plan: its onboarding connects the person's own AI
+ * app and takes the first agents it proposes before Checkout (ADR 0119 addendum of 2026-11-26, ADR 0264). Every other
+ * refusal stands: a suspension, a deletion, an unpaid or ended plan, any hold that isn't billing's.
+ */
+export function workRefusalBeforePlan(
+  standing: WorkspaceStanding | undefined,
+): OrgPausedError | OrgDeletingError | null {
+  return standing && waitsForPlan(standing) ? null : workRefusal(standing);
+}
+
 /** A workspace's standing, cached 5 s per process. An unknown id reads as active: what needs the row fails on its own. */
 export async function orgStanding(db: Executor, orgId: string): Promise<WorkspaceStanding> {
   return (await caches.standing.getOrLoad(`${orgId}:`, async () => {
@@ -366,8 +378,15 @@ export async function setOrgStanding(
 export const TEAM_HELLO_JOB = "team.hello";
 
 /**
+ * Looks whether a workspace's first deliveries can fire now (`fireFirstDeliveries` in first-delivery.ts, ADR 0264
+ * addendum). Kept here beside the hello so lifting a billing hold queues it without importing the onboarding.
+ */
+export const FIRST_DELIVERY_JOB = "first_delivery.check";
+
+/**
  * Puts the billing service's hold on a workspace, moves it to another code, or lifts it (`null`), through the same
- * write as `setOrgStanding`. Lifting the first plan's hold queues the team's hello. A suspension or any other hold is never replaced nor lifted from here: `applied` false,
+ * write as `setOrgStanding`. Lifting the first plan's hold queues the team's hello; lifting any of them looks at the
+ * first deliveries waiting (`FIRST_DELIVERY_JOB`). A suspension or any other hold is never replaced nor lifted from here: `applied` false,
  * as when it is already so. Null when there is no such workspace.
  */
 export async function setBillingHold(
@@ -387,6 +406,9 @@ export async function setBillingHold(
         payload: { how: "paid" },
         dedupeKey: `${TEAM_HELLO_JOB}:${orgId}`,
       });
+    // The work its people's first deliveries waited for can start now (the first plan, above all): looked at at once,
+    // not at the sweep's next turn.
+    if (written && hold === null) await enqueue(tx, { orgId, kind: FIRST_DELIVERY_JOB, payload: {}, maxAttempts: 3 });
     return { before, written };
   });
   if (!done) return null;
@@ -451,6 +473,7 @@ async function standingWritten(
   { notify = true }: { notify?: boolean } = {},
 ) {
   caches.standing.delete(`${orgId}:`);
+  caches.membership.deletePrefix(`${orgId}:`);
   if (seen) {
     await publishOrgEvent(deps.pubsub, {
       type: "org.broadcast",
@@ -578,6 +601,7 @@ export async function setUserBlocked(
     if (!change.blocked) return { ...row, sessionsRevoked: 0, orgIds: [] };
     const revoked = await tx.delete(sessions).where(eq(sessions.userId, userId)).returning({ id: sessions.id });
     await tx.delete(pushDevices).where(eq(pushDevices.userId, userId));
+    await tx.delete(liveActivityDevices).where(eq(liveActivityDevices.userId, userId));
     await unlinkAllFor(tx, userId);
     const orgs = await tx
       .select({ orgId: organizationMembers.orgId })
@@ -587,7 +611,11 @@ export async function setUserBlocked(
   });
   if (!done) return null;
   const { orgIds, ...state } = done;
-  for (const orgId of orgIds)
+  // A block ended every session above: no process serves a kept one (`caches.sessions`).
+  if (state.sessionsRevoked > 0) caches.sessions.clear();
+  for (const orgId of orgIds) {
+    caches.membership.delete(`${orgId}:${userId}`);
     await publishOrgEvent(deps.pubsub, { type: "membership.revoked", orgId, userId, quiet: true });
+  }
   return state;
 }

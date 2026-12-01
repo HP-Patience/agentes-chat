@@ -55,8 +55,7 @@ describe("Tarefas' projects on the phone", () => {
     const screen = src("IssuesScreen.tsx");
     // Asked once for both views, so the header and its pull to refresh are one.
     expect(screen.match(/useIssues\(orgId, "", shown\)/g)).toHaveLength(1);
-    expect(screen).toContain('<BoardCard issue={i} live={card <= LIVE_CARDS} project={project === ""} />');
-    expect(screen).toContain('project={project === ""} />');
+    expect(screen).toMatch(/<BoardCard\s+issue=\{i\}\s+live=\{card <= LIVE_CARDS\}\s+project=\{project === ""\}/);
     expect(screen).toContain('{project && i.project ? <ProjectName project={i.project} variant="small" /> : null}');
     expect(src("parts.tsx")).toContain("{project && i.project ? <ProjectName project={i.project} /> : null}");
     // A long name wraps inside the card's line, its dot on the first line: never cut.
@@ -102,4 +101,14 @@ describe("Tarefas' projects on the phone", () => {
     expect(parts).toContain("bodyTones(color)[2]");
     expect(parts).toContain("{ borderWidth: 1.5, borderColor: c.faint }");
   });
+});
+
+test("Quadro's columns are sized from the width its pager lays out in, not the window's", () => {
+  // In the readable column on a tablet or an unfolded phone (ADR 0212), or in a pane: a column a swipe wide, the next
+  // one's edge in sight, the snap on it. A phone keeps the window's width (no side, no pane).
+  const screen = src("IssuesScreen.tsx");
+  const board = screen.slice(screen.indexOf("function Board("), screen.indexOf("function Column("));
+  expect(board).toContain("const width = useContentWidth() - 2 * useReadableSide();");
+  expect(board).toContain("const columnWidth = width - PEEK - SCREEN_X;");
+  expect(board).not.toContain("useWindowDimensions()");
 });

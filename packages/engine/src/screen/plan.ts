@@ -1,6 +1,6 @@
 import type { ScreenKind } from "@agenteschat/adapters";
 import type { Judge } from "../judge";
-import { type ConditionResult, checkCondition, findDismiss, findInPage } from "./checks";
+import { type ConditionResult, checkCondition, findDismiss, findInPage, type ScreenJudgmentShadow } from "./checks";
 import {
   diffObservations,
   SCREEN_NOUN,
@@ -206,6 +206,8 @@ export interface PlanDeps {
   /** How long an `expect` that isn't true yet may take to become true (default `EXPECT_GRACE_MS`). */
   expectGraceMs?: number;
   now?: () => number;
+  /** Where a `shadow` workspace's screen judgments are recorded (`setScreenJudgments`). */
+  shadow?: ScreenJudgmentShadow[];
 }
 
 export type StepStatus = "done" | "failed" | "skipped";
@@ -342,7 +344,7 @@ export async function runPlan(deps: PlanDeps, steps: ScreenStep[]): Promise<Plan
   const started = now();
   const kind = deps.surface.kind ?? "browser";
   const noun = SCREEN_NOUN[kind];
-  const ids = { judge: deps.judge, orgId: deps.orgId, agentId: deps.agentId, runId: deps.runId };
+  const ids = { judge: deps.judge, orgId: deps.orgId, agentId: deps.agentId, runId: deps.runId, shadow: deps.shadow };
   const reports: StepReport[] = steps.map((step) => ({ step, status: "skipped", ms: 0 }));
   let screen: ScreenObservation | null = deps.last ?? null;
   const before = deps.before ?? screen;
@@ -475,6 +477,9 @@ export async function runPlan(deps: PlanDeps, steps: ScreenStep[]): Promise<Plan
       return;
     }
     const deadline = now() + ms;
+    // What changed since the judge last looked goes to it: on a long page it may be far from the condition's words.
+    // Since the wait began would keep growing on a busy page and crowd out the lines that answer the condition.
+    let since = screen;
     let checked: string | null = null;
     let failures = 0;
     for (;;) {
@@ -487,13 +492,17 @@ export async function runPlan(deps: PlanDeps, steps: ScreenStep[]): Promise<Plan
         }
         // The judge only looks again when the screen changed.
         const digest = screenDigest(current);
+        since ??= current;
         if (until && digest !== checked) {
+          const changes = diffObservations(since, current);
           const r = await onImage(
-            await checkCondition({ ...ids, condition: until, observation: current }),
+            await checkCondition({ ...ids, condition: until, observation: current, changes }),
             until,
             current,
+            changes,
           );
           checked = digest;
+          since = current;
           if (r.met === true) {
             report.note = `"${until}" is true`;
             return;
@@ -712,8 +721,9 @@ export async function runPlan(deps: PlanDeps, steps: ScreenStep[]): Promise<Plan
       report.ran = true;
       if (step.expect?.trim()) {
         const condition = step.expect.trim();
+        const focus = step.target?.trim();
         const judgeOn = (o: ScreenObservation) =>
-          checkCondition({ ...ids, condition, observation: o, changes: diffObservations(prior, o) });
+          checkCondition({ ...ids, condition, observation: o, changes: diffObservations(prior, o), focus });
         let after = screen ?? (await look());
         let check = await judgeOn(after);
         // Not true yet: the page may still be on its way (a submit that navigates later, a server's answer).

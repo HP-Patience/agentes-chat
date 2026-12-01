@@ -133,6 +133,30 @@ describe("a conversation's row says it from plain values, worked out once per sc
     expect(facts.place).toBe(`${ctx.t("mobile.chats.thread")} · #vendas`);
   });
 
+  test("a teammate's private agent says whose it is by its tag: its owner's first name, or the role that answers for it", async () => {
+    const theirs = agent({
+      id: "a-ada",
+      name: "Ada",
+      role: "Writer",
+      canTalk: false,
+      audienceMode: "owner",
+      ownerUserId: "u-theo",
+    });
+    const roles = agent({ ...theirs, ownerUserId: null, ownerRoleId: "r-eng" });
+    const ctxOf = (a: typeof theirs) =>
+      context({
+        dir: {
+          agentById: new Map([[a.id, a]]),
+          nameOf: (who) => (who?.id === "u-theo" ? "Theo Lima" : ""),
+        },
+        roleName: (id) => (id === "r-eng" ? "Engineering" : undefined),
+      });
+    expect(rowFacts(agentDm(), undefined, await ctxOf(theirs)).role).toBe("Theo's");
+    expect(rowFacts(agentDm(), undefined, await ctxOf(roles)).role).toBe("Engineering's");
+    // One that answers me keeps its role.
+    expect(rowFacts(agentDm(), undefined, await ctxOf({ ...theirs, canTalk: true })).role).toBe("Writer");
+  });
+
   test("a row kept while nothing in it changes: the same object, so its memoized drawing stays", async () => {
     const ctx = await context();
     const one = channel();
@@ -156,19 +180,43 @@ describe("a screen of rows", () => {
     for (const screen of [home, all]) {
       expect(screen).toContain("<HomeRow");
       expect(screen).toContain("facts={factsOf(r, agentStates.get(r.key))}");
-      expect(screen).toContain("onHold={menus.openRowMenu}");
-      expect(screen).toContain("holdActions={menus.rowActionsOf}");
       expect(screen).toContain("onMute={muteRow}");
       expect(screen).toContain("useConversationRows()");
     }
+    expect(home).toContain("onHold={menus.openRowMenu}");
+    expect(home).toContain("holdActions={menus.rowActionsOf}");
+    expect(all).toContain("const { openRowMenu, rowActionsOf, pinLabelOf } = useRowMenus();");
+    expect(all).toContain("onHold={openRowMenu}");
+    expect(all).toContain("holdActions={rowActionsOf}");
     // Ver todos: the home's large title, rows of its shape while it loads (never "Loading…"), the sheet its menu needs.
-    expect(all).toContain("<PushedLargeTitle");
+    expect(all).toContain('<PushedHeader title={t("mobile.chats.recent")} solid={false} largeTitle />');
     expect(all).toContain("<SkeletonList rows={6} />");
     expect(all).not.toContain("mobile.common.loading");
     expect(all).toContain("<SheetHostProvider>");
     const row = src("chats/HomeRow.tsx");
     expect(row).toContain("export const HomeRow = memo(");
     expect(row).toContain("<SwipeRow right={panes}>");
+  });
+
+  test("the long press offers Duplicar canal to who manages the channel, as the web's menu, and opens the copy", () => {
+    const menus = src("channel-sectors/menus.tsx");
+    expect(menus).toContain("...(channel && managesChannel(channel, meId, org)");
+    expect(menus).toContain('label: t("channel.duplicate")');
+    expect(menus).toContain("router.push(chatHref(copy.id))");
+    expect(menus).toContain('onError: (e) => toast({ title: errorText(t, e), icon: "x" })');
+  });
+
+  test("Ver todos draws only the rows near the screen: a list, not every row in a scroll view", () => {
+    const all = src("chats/ConversationListScreen.tsx");
+    // Each row is a swipe with its own face: hundreds of conversations never mount at once on the push.
+    expect(all).toContain("<FlatList");
+    expect(all).not.toContain("rows.map(");
+    expect(all).toContain("windowSize={ROW_WINDOW}");
+    // The screen's first scroll view, so the system's large title folds over it, the rows in the readable column.
+    expect(all).toContain('contentInsetAdjustmentBehavior="automatic"');
+    expect(all).toContain("paddingHorizontal: side");
+    // The stand-ins, the failure and the first step are what the empty list shows.
+    expect(all).toContain("ListEmptyComponent={");
   });
 
   test("a row reads nothing itself: no directory, presence or clock per row, one minute's clock for the list", () => {
@@ -182,10 +230,29 @@ describe("a screen of rows", () => {
     expect(src("chats/useRows.ts")).toContain("const now = useNow(WORK_TICK_MS);");
   });
 
-  test("past the moving rows an orbit holds still, as the faces do", () => {
-    expect(src("chats/ConversationRowView.tsx")).toContain(
-      "<PixelOrbit color={facts.orbit} size={ORBIT} still={!live} />",
+  test("an orbit turns on every row at work, past the rows whose faces move too", () => {
+    expect(src("chats/ConversationRowView.tsx")).toContain("<PixelOrbit color={facts.orbit} size={ORBIT} />");
+    expect(src("chats/PinnedStrip.tsx")).toContain("<PixelOrbit color={facts.orbit} size={MARK} />");
+  });
+
+  test("a scroll that drifts sideways stays a scroll: a row slides only once the drag is clearly sideways", () => {
+    const swipe = readFileSync(join(import.meta.dir, "../../src/ui/SwipeRow.tsx"), "utf8");
+    expect(swipe).toContain("const SIDEWAYS = 24;");
+    expect(swipe).toContain("dragOffsetFromLeft={SIDEWAYS}");
+    expect(swipe).toContain("dragOffsetFromRight={-SIDEWAYS}");
+  });
+
+  test("the home never sways: lists glide to a new place in a set time, rows fade in where they stand, no hop", () => {
+    const section = src("chats/HomeSection.tsx");
+    expect(section).toContain(
+      "export const LIST_MOVE = LinearTransition.duration(motion.panel).easing(motion.easeInOut);",
     );
+    expect(section).not.toContain("springify");
+    expect(section).toContain("const look = useAnimatedStyle(() => ({ opacity: shown.get() }));");
+    expect(section).not.toContain("translateY");
+    const entrance = src("chats/HomeEntrance.tsx");
+    expect(entrance).not.toContain("withSpring");
+    expect(entrance).toContain('return { mode: awake ? ("idle" as const) : ("sleep" as const) };');
   });
 
   test("a finger only starting a scroll lights no row; the finger landing already asks for the conversation", () => {
@@ -211,7 +278,17 @@ describe("a screen of rows", () => {
     expect(ui("RowPressable.tsx")).toContain("onPressIn?.(e);");
   });
 
-  test("the home's sky comes up within 300 ms of the splash leaving", () => {
-    expect(src("chats/ChatsScreen.tsx")).toContain("const SKY_ARRIVE_MS = 300;");
+  test("the home's sky is already there under the splash: the splash's ring opens on it, nothing fades in", () => {
+    const home = src("chats/ChatsScreen.tsx");
+    expect(home).toContain("<GreetingSky />");
+    expect(home).not.toContain("SKY_ARRIVE_MS");
   });
+});
+
+test("a row's, a pinned face's and a sector's long press is felt as it takes, before its menu opens", () => {
+  // iOS's preview menu gives its own; elsewhere (Android, beside the open conversation) the hold opens our sheet.
+  const row = src("chats/ConversationRowView.tsx");
+  expect(row).toMatch(/onLongPress: \(\) => \{\s*haptics\.medium\(\);\s*onHold\(r\);\s*\}/);
+  const section = src("chats/HomeSection.tsx");
+  expect(section).toMatch(/onLongPress: \(\) => \{\s*haptics\.medium\(\);\s*menu\.onPress\(\);\s*\}/);
 });

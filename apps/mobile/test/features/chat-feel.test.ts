@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ORBIT_LIGHT, ORBIT_RINGS } from "@agenteschat/ui/agent/orbit";
 import { keepSameRows, sameItems } from "../../src/features/chat/logic";
+import { chatScreenSource } from "./chat-screen-source";
 
 const src = (file: string) => readFileSync(join(import.meta.dir, "../../src", file), "utf8");
 /** The text from `from` up to `to` (or the end). */
@@ -35,23 +37,31 @@ describe("swiping a message to answer it", () => {
     expect(swipe).toContain("const pan = usePanGesture(config);");
     // The mark under the row mounts only once a finger lands on it.
     expect(swipe).toContain("{marked ? <ReplyMark x={x} armed={armed} /> : null}");
-    const chat = src("features/chat/ChatScreen.tsx");
+    const chat = chatScreenSource();
     expect(chat).toContain("<SwipeReply enabled={canReply && !m.local} onReply={reply}>");
-    expect(chat).toMatch(/\{NATIVE_MENU \? \(\s*<MessageMenuFor/);
+    expect(chat).toMatch(/\{NATIVE_MENU \? \(?\s*<MessageMenuFor/);
     expect(chat).not.toContain("NATIVE_MENU && !m.local");
     // Its menu then holds what works before the server has it: no reactions, no empty palette.
     const menu = src("features/chat/MessageMenu.tsx");
-    expect(menu).toContain("reactions={armed && !context.message.local ? QUICK_REACTIONS : NO_REACTIONS}");
+    expect(menu).toContain("reactions={context.message.local ? NO_REACTIONS : QUICK_REACTIONS}");
     expect(menu).toContain("{reactions.length > 0 ? (");
-    // Built once a finger lands on the row (or with a screen reader on), never for every row a scroll mounts.
+    // Built once a finger lands on the row (or with a screen reader on), never for every row a scroll mounts: until
+    // then the row has the menu's frame and none of its views, nor what they read.
     expect(menu).toContain("onArm={armed ? undefined : arm}");
-    expect(menu).toContain("{groups === null ? <Link.MenuAction hidden onPress={noop} /> : null}");
+    expect(menu).toContain("actions={armed ? <BuiltMenu context={context} /> : null}");
+    const shell = menu.slice(menu.indexOf("export function MessageMenuFor("), menu.indexOf("function BuiltMenu("));
+    for (const read of ["useRowEnv()", "useQueryClient()", "useToast()", "useRowDirectory()"])
+      expect({ read, beforeTouch: shell.includes(read) }).toEqual({ read, beforeTouch: false });
+    // A plain box around the row, never expo-router's Link: its native view takes `display: contents`, and in there the
+    // row's frames went stale as its words changed size (a long message's bubble drew empty space under its words).
+    expect(menu).toContain("<NativeLinkPreview previewActivationPath={undefined}>");
+    expect(menu).not.toMatch(/<Link[\s.>]/);
   });
 });
 
 describe("the conversation's rows", () => {
   test("a receipt, a thread's link or the lit row redraws its own row, never every row on screen with its menu", () => {
-    const chat = src("features/chat/ChatScreen.tsx");
+    const chat = chatScreenSource();
     // Each message row is one memoized piece, handed what is its own and callbacks that keep their identity.
     expect(chat).toContain("const ChatMessage = memo(function ChatMessage({");
     expect(chat).toMatch(/const hands = useMemo<RowHands>\(\s*\(\) => \(\{ onReply, onMission, onRemind, onLongPress,/);
@@ -67,7 +77,7 @@ describe("the conversation's rows", () => {
   });
 
   test("someone typing or an agent's step redraws the screen, not the list: nothing it is handed is made anew", () => {
-    const chat = src("features/chat/ChatScreen.tsx");
+    const chat = chatScreenSource();
     expect(chat).toContain(
       "const ConversationList = memo(KeyboardAwareLegendList) as unknown as typeof KeyboardAwareLegendList;",
     );
@@ -114,15 +124,19 @@ describe("the conversation's rows", () => {
   });
 
   test("run events rebuild only the live rows; the messages' rows and what reads them keep", () => {
-    const chat = src("features/chat/ChatScreen.tsx");
+    const chat = chatScreenSource();
     expect(chat).toContain("browsingRef.current = sameItems(browsingRef.current, browsingRuns(runs));");
     expect(chat).toContain(`const makingKey = makingNow.map((r) => \`\${r.runId}:\${r.agentId}\`).join(" ");`);
     expect(chat).toContain("const making = useMemo(() => makingNow, [makingKey]);");
     const messages = between(chat, "const messageRows = useMemo<Row[]>(() => {", "const liveRows");
     expect(messages).not.toContain("browsing");
     expect(messages).not.toContain("waits");
-    // Nor the DM and channel lists, read again with each message: only the thread head's words and count.
-    expect(messages).toContain("}, [isThread, threadId, list, startedText, replyCount, superseded, timeLines, t]);");
+    // Nor the DM and channel lists, read again with each message: only the thread head's words and count, and the
+    // consulted agents' words folded into their askers' quotes, kept until a fold changes (`relaysKey`).
+    expect(messages).toContain(
+      "}, [isThread, threadId, list, startedText, replyCount, superseded, timeLines, relays, t]);",
+    );
+    expect(chat).toContain("const relays = useMemo(() => relaysNow, [relaysKey]);");
     expect(chat).toContain("[browsing, held, making, waits],");
     expect(chat).toContain('() => messageRows.flatMap((r) => (r.kind === "message" ? [r.message] : [])),');
     expect(chat).toContain("shownRef.current = keepSameRows(shownRef.current, next);");
@@ -130,7 +144,7 @@ describe("the conversation's rows", () => {
 
   test("a new row rises in on the strong ease-out", () => {
     // The app's one rise (`RISE_IN`), also the voice take's line and bar.
-    expect(src("features/chat/ChatScreen.tsx")).toContain("const ENTER = RISE_IN;");
+    expect(chatScreenSource()).toContain("const ENTER = RISE_IN;");
     const entrances = src("ui/entrances.ts");
     expect(entrances).toContain("100: { opacity: 1, transform: [{ translateY: 0 }], easing: motion.easeOut },");
     expect(src("ui/theme.tsx")).toContain("easeOut: Easing.bezier(0.23, 1, 0.32, 1),");
@@ -138,7 +152,7 @@ describe("the conversation's rows", () => {
 });
 
 describe("older pages", () => {
-  const chat = src("features/chat/ChatScreen.tsx");
+  const chat = chatScreenSource();
 
   test("a page that didn't come is not the start: the row above the oldest message offers to try again", () => {
     expect(chat).toContain(".catch(() => setOlderFailed(true))");
@@ -156,9 +170,15 @@ describe("older pages", () => {
   });
 
   test("going to a message reads the page around it at any distance; a failed read says so, a 404 says it's gone", () => {
-    expect(chat).toContain(".messages(orgId, channelId, { around: seek, limit: SEEK_PAGE })");
+    expect(chat).toContain(
+      ".messages(orgId, channelId, { around: seek, limit: SEEK_PAGE, onCards: cardsInto(qc, orgId) })",
+    );
     expect(chat).toContain("const gone = error === undefined || (error instanceof ApiError && error.status === 404);");
     expect(chat).toContain('toast({ title: gone ? t("channel.jumpMissing") : t("common.loadFailed"), icon: "x" });');
+    // In a thread, one of the conversation outside it (a long work's report) opens in the conversation, at it.
+    expect(chat).not.toContain("if (isThread || (around?.id === seek && around.done))");
+    expect(chat).toContain(".messages(orgId, channelId, { around: seek, limit: 1 })");
+    expect(chat).toContain("router.push(chatHref(channelId, null, seek));");
     // Away from the latest page: newer pages as the person scrolls down, never pinned to that end.
     expect(chat).toContain("onEndReached={gap ? loadNewer : undefined}");
     expect(chat).toContain("maintainScrollAtEnd={readHold || gap ? false : GLIDE}");
@@ -167,7 +187,7 @@ describe("older pages", () => {
 
 describe('the "New" line', () => {
   test("it comes in the same frame as the first new row and stays put until the person leaves the screen", () => {
-    const chat = src("features/chat/ChatScreen.tsx");
+    const chat = chatScreenSource();
     // Derived in the render that brings the row (put a render later, it pushed the row down under the person's eyes).
     expect(chat).toContain("const dividerKey = placedDivider ?? unseen.firstKey;");
     expect(chat).toContain("if (!focused) setPlacedDivider(null);");
@@ -177,14 +197,14 @@ describe('the "New" line', () => {
   });
 
   test("the older pages' row keeps its room once the start is reached", () => {
-    const chat = src("features/chat/ChatScreen.tsx");
+    const chat = chatScreenSource();
     expect(chat).toContain("<View style={styles.older} />");
   });
 });
 
 describe("sheets that open the next thing", () => {
   test("stack the next step over the sheet, or wait for it to be gone (`sheet.close` says when), never a guessed time", () => {
-    const chat = src("features/chat/ChatScreen.tsx");
+    const chat = chatScreenSource();
     expect(chat).not.toContain("SHEET_LEAVE_MS");
     expect(chat).not.toMatch(/setTimeout\(\(\) => open(NewMission|Remind)\(\), \d+\)/);
     // The message the last conversation opened at goes with it (`m`): the params merge.
@@ -202,7 +222,7 @@ describe("sheets that open the next thing", () => {
 
 describe("the composer", () => {
   const composer = src("ui/Composer.tsx");
-  const chat = src("features/chat/ChatScreen.tsx");
+  const chat = chatScreenSource();
 
   test("the picker and the pills float above the measured box: typing never moves the conversation", () => {
     expect(composer).toContain("{float ? null : floating}");
@@ -252,6 +272,54 @@ describe("the working line", () => {
     expect(lines).not.toContain("ZoomIn");
     const pop = between(lines, "const FACE_POP: EntryExitAnimationFunction", "/**");
     expect(pop).toContain("initialValues: { opacity: 0, transform: [{ scale: 0.9 }] },");
+  });
+
+  test("whoever does the work leads with its orbit (the web's), what it did so far under the words, paced", () => {
+    // The agent at work, or the one a question or hand-off went to; the stack's small faces are the others, never a
+    // face twice.
+    expect(lines).toContain("const worker = asking ? { id: asking.to, name: asking.toName } : lead;");
+    expect(lines).toContain("<OrbitFace color={agentLook(dir.agentById.get(worker.id)).color} size={ORBIT_FACE}>");
+    expect(lines).toContain("const faces = barFaces(entries).filter((e) => e !== lead);");
+    expect(lines).toContain("usePacedTrail(trailRun ? workTrail(t, trailRun, i18n.language) : NO_TRAIL)");
+    // The folded steps in words ("3 earlier steps"), never a bare "+3".
+    expect(lines).toContain('{t("chat.trail.earlier", { count: trail.earlier })}');
+    expect(lines).not.toContain("+{trail.earlier}");
+    const orbit = src("agent/OrbitFace.tsx");
+    // The web's rings, light and colours, drawn on the UI thread from a clock that runs only while it moves: still
+    // with Reduce Motion and on a screen that isn't showing.
+    expect(orbit).toContain('} from "@agenteschat/ui/agent/orbit";');
+    expect(orbit).toContain("const clock = useOrbitClock(!reduced && !paused);");
+    expect(orbit).not.toMatch(/requestAnimationFrame|setInterval/);
+    // Paced: a step 30 times a second, not at the display's rate, and held on the UI thread while a list moves (or a
+    // screen slides in, or the app is away), carrying on from where it was.
+    expect(orbit).toContain("const ORBIT_FPS = 30;");
+    expect(orbit).toContain("if (livingStill.value) return;");
+    expect(orbit).toContain("const next = Math.floor(exact.value / ORBIT_STEP_MS) * ORBIT_STEP_MS;");
+    // One value per layer, the whole layer recorded in one picture, its paints made once on the JS thread.
+    expect(orbit.match(/useDerivedValue\(/g)).toHaveLength(1);
+    expect(orbit).toContain("return createPicture((canvas) => drawLayer(canvas, rings, c, back, still, ms), bounds);");
+    expect(orbit).not.toMatch(/<(Path|Circle|Oval|Group)\b/);
+    // The rings themselves turn round the face on that clock (the web's `ac-orbit__roll`), their light riding them.
+    // With Reduce Motion each rests at its tilt whatever the clock reached before the setting came on.
+    expect(orbit).toContain("canvas.rotate(ringDegrees(ring, r.roll, ms, still), 0, 0);");
+    expect(orbit).toContain("return still ? ring.tilt : ring.tilt + (360 * (ms / 1000 + roll)) / ring.spin;");
+    expect(orbit).toContain("still={reduced}");
+  });
+
+  test("a ring turned upright is never clipped or into a name: the line and the pinned strip have room", () => {
+    // How far past the face a ring stands upright, in faces: its radius and the dot at its head.
+    const reach = Math.max(...ORBIT_RINGS.map((r) => r.r / 2)) - 0.5 + ORBIT_LIGHT.dot / 100;
+    // The working line clips nothing (its 24-point face in a 28-point line).
+    const pill = between(lines, "  pill: {", "},");
+    expect(pill).not.toContain("overflow");
+    // The pinned strip scrolls (it clips at its top) and its names sit under the faces.
+    const strip = src("features/chats/PinnedStrip.tsx");
+    const num = (re: RegExp) => Number(strip.match(re)?.[1]);
+    const face = num(/const FACE = (\d+);/) - 2;
+    const above = num(/strip: \{[^}]*paddingTop: (\d+)/) + num(/itemIn: \{[^}]*paddingVertical: (\d+)/);
+    expect(above).toBeGreaterThanOrEqual(reach * face);
+    // Under the face: the gap and the footnote's room over its capitals (18-point line, 13-point text) clear the tip.
+    expect(num(/itemIn: \{[^}]*gap: (\d+)/) + 4).toBeGreaterThanOrEqual(reach * face);
   });
 
   test('"View" reaches 44 points', () => {
@@ -313,11 +381,14 @@ describe("an empty conversation's greeting and the keyboard", () => {
 });
 
 describe("a table wider than its message", () => {
-  test("its scroll redraws it only when an edge's fade turns on or off", () => {
+  test("its scroll never redraws it: the standing column, its edge and the fade follow the scroll on the UI thread", () => {
     const spans = src("features/chat/MessageSpans.tsx");
-    expect(spans).not.toContain("onScroll={(e) => setX(e.nativeEvent.contentOffset.x)}");
-    expect(spans).toContain("if (now.left !== hidden.left || now.right !== hidden.right) setX(offset);");
-    expect(spans).toContain("onScroll={(e) => onScroll(e.nativeEvent.contentOffset.x)}");
+    expect(spans).not.toContain("setX(");
+    expect(spans).toContain("const TableScroller = Animated.createAnimatedComponent(GestureScrollView);");
+    expect(spans).toContain("const onScroll = useAnimatedScrollHandler({");
+    expect(spans).toContain("onScroll={onScroll}");
+    expect(spans).toContain("transform: [{ translateX: Math.max(0, x.value) }],");
+    expect(spans).toContain("opacity: Math.min(1, Math.max(0, (total - frame - x.value) / TABLE_FADE)),");
   });
 });
 
@@ -356,7 +427,11 @@ describe("a voice message's row", () => {
     expect(row).toContain("const starting = useSyncExternalStore(subscribePlayback, startingId) === clipId;");
     expect(row).toContain('<ActivityIndicator size="small" color={c.bg} />');
     const toggle = between(row, "const toggle = () => {", "const seek =");
-    expect(toggle.indexOf("voiceAudioGone(")).toBeGreaterThan(toggle.indexOf("const failed = () => {"));
+    expect(toggle.indexOf("const failed = (reason?: unknown) => {")).toBeGreaterThan(-1);
+    expect(toggle.indexOf("isGone?.()")).toBeGreaterThan(toggle.indexOf("const failed = (reason?: unknown) => {"));
+    // A sound that should have played says why in the error reports; one past its retention doesn't.
+    expect(toggle).toContain('where: "voice.playback",');
+    expect(row).toContain("isGone={() => voiceAudioGone(url, authedFetch as typeof fetch)}");
     expect(toggle).toContain("onError: failed,");
     expect(toggle).toContain("}).catch(failed);");
     // Where it stands is the playback module's: a row drawn again mid-play shows it.
