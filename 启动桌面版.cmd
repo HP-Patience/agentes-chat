@@ -1,9 +1,4 @@
 @echo off
-set "RUNTIME=%LOCALAPPDATA%\agentes-local"
-if not exist "%RUNTIME%\agentes-desktop.exe" (
-  echo Missing desktop runtime: %RUNTIME%
-  pause
-  exit /b 1
-)
-cd /d "%RUNTIME%"
-start "" "agentes-desktop.exe"
+start "" "%USERPROFILE%\Desktop\agentes.chat server.lnk"
+ping -n 10 127.0.0.1 >nul
+start "" "%USERPROFILE%\Desktop\agentes.chat.lnk"
