@@ -25,3 +25,8 @@ docs/design/telas/
 
 # Translation work files (bun run i18n:missing)
 i18n-work/
+
+# Local desktop build used by 启动桌面版.cmd (built from this repo; not tracked)
+desktop-local/
+.build-temp/
+apps/desktop/src-tauri/Cargo.lock.stale-0.8.22
