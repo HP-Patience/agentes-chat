@@ -179,10 +179,11 @@ export function endpointHeaders(baseURL: string, session: string, version = "dev
 }
 
 /**
- * Claude reads images wherever it is served (Amazon Bedrock's runtime and Mantle, a gateway): its ids all name it
- * (`global.anthropic.claude-sonnet-5-5`). Another company's model on an Anthropic-compatible endpoint isn't trusted to.
+ * Models whose endpoint APIs this app knows take images: Claude, GPT 5/6, Gemini, vision/VL models and DeepSeek Flash.
+ * The endpoint still decides, and a refusal comes back as its own error instead of the image being silently discarded.
  */
-const readsImages = (model: string) => /claude/i.test(model);
+const readsImages = (model: string) =>
+  /claude|gpt-(?:4o|[5-9])|gemini|(?:^|[-_/])vl(?:[-_/]|$)|deepseek.*flash/i.test(model);
 
 /**
  * The adapter for every workspace endpoint, registered once as `custom`: each call names its endpoint
@@ -214,7 +215,7 @@ export function createCustomProvider(
               maxRetries: options.maxRetries,
             })
           : createOpenRouterProvider({
-              compatible: { id: "custom", baseURL: endpoint.baseURL },
+              compatible: { id: "custom", baseURL: endpoint.baseURL, images: readsImages(parsed.model) },
               fetch: http,
               maxRetries: options.maxRetries,
             });

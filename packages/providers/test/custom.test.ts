@@ -428,6 +428,42 @@ describe("calls", () => {
     );
   });
 
+  test("a vision model on an OpenAI-compatible endpoint receives its tool image", async () => {
+    const { fetcher, requests } = scripted(
+      chat([{ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] }]),
+    );
+    const messages = [
+      { role: "user" as const, content: "what is in the file?" },
+      { role: "assistant" as const, content: [{ type: "tool_use" as const, id: "t1", name: "read_file", input: {} }] },
+      {
+        role: "user" as const,
+        content: [
+          {
+            type: "tool_result" as const,
+            toolUseId: "t1",
+            content: "shot.png",
+            images: [{ mediaType: "image/png", data: "UE5H" }],
+          },
+        ],
+      },
+    ];
+    const send = async (model: string) => {
+      const result = await createCustomProvider({ fetch: fetcher, maxRetries: 0 }).stream(
+        { model: customModelId(CRED, model), system: "s", messages, maxTokens: 100 },
+        { apiKey: "k-123456789", endpoint: { style: "openai", baseURL: "https://gw.example/v1" }, onDelta() {} },
+      );
+      return { body: JSON.stringify(requests.at(-1)?.body.messages), leftOut: result.imagesLeftOut };
+    };
+    const vision = await send("gpt-6.2-sol");
+    expect(vision.body).toContain('"type":"image_url"');
+    expect(vision.body).toContain("data:image/png;base64,UE5H");
+    expect(vision.leftOut).toBeUndefined();
+    const textOnly = await send("meta-llama/llama-4:70b");
+    expect(textOnly.body).not.toContain('"type":"image_url"');
+    expect(textOnly.body).toContain("The picture is not shown to you");
+    expect(textOnly.leftOut).toBe(true);
+  });
+
   test("tool calls without an index, or with object arguments, stay apart and readable", async () => {
     const { fetcher } = scripted(
       chat([
