@@ -85,6 +85,8 @@ export interface AiChoiceContext {
   target: AiChoiceTarget;
   viewerId: string;
   current: AiChoice | null;
+  /** Lodi's own AI on the workspace's key: its model and effort are still the person's choice. */
+  workspaceModel?: boolean;
   /** Only the accounts on this computer (an agent's: a plan thinks where its account is signed in). */
   machineId?: string | null;
   /** The accounts that may think for the target as the server says (an agent's "Quem pensa", `usable`). */
@@ -117,8 +119,8 @@ export function hubAccountsInOrder<A extends AiHubAccount>(accounts: readonly A[
 export const keyChosen = (c: AiChoice, k: AiHubKey): boolean =>
   c.key ? c.key === k.id : c.usesKey ? c.usesKey === k.id : k.isDefault;
 
-/** The target thinks with keys too: not Lodi's own AI (its "A do workspace" is the workspace's key). */
-const takesKeys = (t: AiChoiceTarget) => t.kind !== "mission" && !(t.kind === "lodi" && t.scope === "mine");
+/** The target thinks with keys too: not a mission (it picks one of its brains). */
+const takesKeys = (t: AiChoiceTarget) => t.kind !== "mission";
 
 /** Why an account can't think for the target, or null when it can. */
 function blocked(a: AiHubAccount, ctx: AiChoiceContext): AccountUseReason | null {
@@ -150,19 +152,6 @@ export function aiChoiceRows(hub: AiHub | null | undefined, ctx: AiChoiceContext
       });
     }
     return rows;
-  }
-  if (target.kind === "lodi" && target.scope === "mine") {
-    // "A do workspace" thinks with the workspace's default key: the row names it.
-    const defaultKey = hub?.keys.find((k) => k.isDefault);
-    rows.push({
-      key: "workspace",
-      type: "workspace",
-      group: "workspace",
-      brain: "model",
-      ...(defaultKey ? { apiKey: defaultKey } : {}),
-      usable: true,
-      selected: !current || current.brain === "model",
-    });
   }
   if (target.kind !== "autoTier" && hub) {
     const accounts = hub.accounts.filter((a) => !ctx.machineId || a.machineId === ctx.machineId);
@@ -219,11 +208,16 @@ export function aiChoiceRows(hub: AiHub | null | undefined, ctx: AiChoiceContext
 export function aiChoiceModels(
   t: TFunction,
   row: AiChoiceRow,
-  ctx: { current: AiChoice | null; options: readonly BrainOption[]; models: readonly Model[] },
+  ctx: {
+    current: AiChoice | null;
+    options: readonly BrainOption[];
+    models: readonly Model[];
+    workspaceModel?: boolean;
+  },
 ): ModelRow[] {
-  if (row.type === "workspace") return [];
+  if (row.type === "workspace" && !ctx.workspaceModel) return [];
   const same = ctx.current?.brain === row.brain && (row.type !== "plan" || row.selected);
-  if (row.type === "key") {
+  if (row.type === "key" || row.type === "workspace") {
     const k = row.apiKey;
     const chosen = same ? (ctx.current?.model ?? AUTO) : AUTO;
     const list = ctx.models.filter((m) =>
@@ -249,26 +243,42 @@ export function aiChoiceModels(
 
 /**
  * The "Esforço" select for a row: the levels its model takes (`effortLevelsOf`), `model` as the choice stores it (null:
- * the brain's default, an alias resolved through `options`); none for Lodi's "A do workspace".
+ * the brain's default, an alias resolved through `options`); Lodi's own "A do workspace" keeps them too.
  */
 export const aiChoiceEfforts = (
   row: AiChoiceRow,
   model: string | null | undefined,
   options: readonly BrainOption[],
-): readonly EffortLevel[] => (row.type === "workspace" ? [] : effortLevelsFor(row.brain, model, options));
+  workspaceModel = false,
+): readonly EffortLevel[] =>
+  row.type === "workspace" && !workspaceModel ? [] : effortLevelsFor(row.brain, model, options);
 
 /** The choice a row makes, keeping the model and effort when the brain stays. */
-export function aiChoiceOf(row: AiChoiceRow, current: AiChoice | null): AiChoice {
+export function aiChoiceOf(row: AiChoiceRow, current: AiChoice | null, workspaceModel = false): AiChoice {
   // Lodi's "A do workspace": the workspace's own AI, nothing of the person's to carry.
-  if (row.type === "workspace") return { brain: "model" };
+  if (row.type === "workspace") {
+    if (!workspaceModel) return { brain: "model" };
+    const keep = current?.brain === "model";
+    return {
+      brain: "model",
+      model: keep ? (current?.model ?? null) : null,
+      effort: keep ? (current?.effort ?? null) : null,
+    };
+  }
   const keep = current?.brain === row.brain;
   const rest = keep
     ? { model: current?.model ?? null, effort: current?.effort ?? null }
     : { model: null, effort: null };
   if (row.type === "plan" && row.account)
     return { brain: row.brain, account: row.account.id, machineId: row.account.machineId, ...rest };
-  if (row.type === "key")
-    return { brain: "model", key: row.apiKey?.isDefault ? null : (row.apiKey?.id ?? null), ...rest };
+  if (row.type === "key") {
+    // A different key may not serve the model the old one had: start it on the new key's default.
+    const sameKey = current?.brain === "model" && !!row.apiKey && keyChosen(current, row.apiKey);
+    const kept = sameKey
+      ? { model: current?.model ?? null, effort: current?.effort ?? null }
+      : { model: null, effort: null };
+    return { brain: "model", key: row.apiKey?.isDefault ? null : (row.apiKey?.id ?? null), ...kept };
+  }
   return { brain: row.brain, ...rest };
 }
 
@@ -280,6 +290,7 @@ export function aiChoiceBrainInput(choice: AiChoice, scope?: BrainScope): AgentB
     ...(choice.brain !== "model" ? { account: choice.account ?? null } : {}),
     ...(choice.model !== undefined ? { model: choice.model } : {}),
     ...(choice.effort !== undefined ? { effort: choice.effort } : {}),
+    ...(choice.key !== undefined ? { key: choice.key } : {}),
     ...(choice.moveAccount ? { moveAccount: true } : {}),
   };
 }

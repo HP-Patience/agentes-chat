@@ -1,0 +1,3 @@
+-- deploy-safe: the replacement check is strictly broader; running versions keep writing account or machine rows.
+ALTER TABLE "right_hand_brains" DROP CONSTRAINT "right_hand_brains_account_or_machine";--> statement-breakpoint
+ALTER TABLE "right_hand_brains" ADD CONSTRAINT "right_hand_brains_account_or_machine" CHECK ("right_hand_brains"."brain" = 'model' or "right_hand_brains"."brain_account_id" is not null or "right_hand_brains"."machine_id" is not null);

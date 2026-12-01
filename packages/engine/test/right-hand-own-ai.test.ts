@@ -211,6 +211,41 @@ test("a member gives their own DM with Lodi their plan; everyone else keeps the 
   expect((await fx.db.select().from(schema.rightHandBrains)).map((r) => r.userId)).toEqual([caio.id]);
 });
 
+test("a person's own Lodi keeps their model and effort on the workspace's API key", async () => {
+  const { fx, deps, bia, lodi, runIn } = await world();
+  const view = await setAgentBrain(deps, bia.id, fx.org.id, lodi.id, {
+    scope: "mine",
+    brain: "model",
+    model: "claude-opus-5-5",
+    effort: "high",
+    key: fx.credential.id,
+  });
+  expect(view).toMatchObject({
+    scope: "mine",
+    brain: "model",
+    apiModel: "claude-opus-5-5",
+    effort: "high",
+    keyId: fx.credential.id,
+  });
+
+  const [row] = await fx.db
+    .select()
+    .from(schema.rightHandBrains)
+    .where(and(eq(schema.rightHandBrains.orgId, fx.org.id), eq(schema.rightHandBrains.userId, bia.id)));
+  expect(row).toMatchObject({
+    brain: "model",
+    brainModel: "claude-opus-5-5",
+    credentialId: fx.credential.id,
+    brainAccountId: null,
+    machineId: null,
+    brainEffort: "high",
+  });
+  expect(await runIn(bia.id)).toMatchObject({ kind: "model", effort: "high" });
+  expect(await withPersonalBrain(fx.db, lodi, bia.id)).toMatchObject({
+    agent: { brain: "model", model: "claude-opus-5-5", brainEffort: "high", credentialId: fx.credential.id },
+  });
+});
+
 test("Lodi thinks with ChatGPT on a Windows computer where nothing holds Codex's commands: its turns run none", async () => {
   const { fx, deps, machineId, bia, lodi } = await world();
   const GPT = "0193eeee-0000-4000-8000-0000000000b2";

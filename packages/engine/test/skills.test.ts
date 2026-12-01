@@ -589,7 +589,10 @@ describe("import", () => {
         f.org.id,
         url,
       ),
-    ).rejects.toMatchObject({ code: "skill.too_many_files", params: { files: 3001, max: 3000 } });
+    ).rejects.toMatchObject({
+      code: "skill.too_many_files",
+      params: { files: SKILL_LIMITS.maxFiles + 1, max: SKILL_LIMITS.maxFiles },
+    });
     const wide = { "skills-main/SKILL.md": md, "skills-main/big.md": "x".repeat(SKILL_LIMITS.maxBytes) };
     await expect(
       importSkillFromUrl(

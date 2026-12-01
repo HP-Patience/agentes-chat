@@ -502,9 +502,11 @@ export const rightHandBrains = pgTable(
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
     userId: text().notNull(),
-    /** A computer brain (`claude_code`, `codex`…): an API key is the workspace's, never a person's. */
+    /** A computer brain (`claude_code`, `codex`…), or `model` for the person's own model on the workspace's key. */
     brain: text().notNull(),
     brainModel: text(),
+    /** The workspace API key this person's own Lodi calls with; null = the shared Lodi's key. */
+    credentialId: uuid().references(() => providerCredentials.id, { onDelete: "set null" }),
     /** Null: the plan the person's own computer is signed in to (`machineId`), as any agent's owner may use. */
     brainAccountId: uuid(),
     /** The computer whose own sign-in thinks, when there is no account: one the person paired. */
@@ -526,7 +528,10 @@ export const rightHandBrains = pgTable(
     }).onDelete("cascade"),
     foreignKey({ columns: [t.orgId, t.machineId], foreignColumns: [machines.orgId, machines.id] }).onDelete("cascade"),
     index().on(t.orgId, t.brainAccountId),
-    check("right_hand_brains_account_or_machine", sql`${t.brainAccountId} is not null or ${t.machineId} is not null`),
+    check(
+      "right_hand_brains_account_or_machine",
+      sql`${t.brain} = 'model' or ${t.brainAccountId} is not null or ${t.machineId} is not null`,
+    ),
   ],
 );
 

@@ -10235,6 +10235,7 @@
     "fetch": "获取模型",
     "listFailed": "服务器没有列出模型（{{error}}）。请在下方输入每个模型的 ID。",
     "choose": "选择智能体可以使用的模型",
+    "images": "允许读取图片",
     "search": "搜索模型",
     "noMatch": "没有包含“{{query}}”的模型。",
     "addModel": "添加模型",

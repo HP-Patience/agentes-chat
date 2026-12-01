@@ -138,6 +138,40 @@ test("a member's Lodi page has nothing of the workspace's: Sua IA is one row tha
   expect(screen().getByRole("dialog", { name: /Lodi/ })).toBeTruthy();
 });
 
+test("your Lodi keeps Modelo and Esforço on the workspace's API key", async () => {
+  const state = withRightHand(seedState());
+  state.aiStatus = { any: false, agents: [{ agentId: LODI_ID, state: "no_ai", reason: "no_key" }] };
+  const api = createFakeApi(state);
+  api.agents.brain = async (_org, id, scope) =>
+    fakeAgentBrain(id, {
+      scope: scope ?? "mine",
+      brain: "model",
+      model: "deepseek/deepseek-v4.1-flash",
+      effectiveModel: "deepseek/deepseek-v4.1-flash",
+      apiModel: "deepseek/deepseek-v4.1-flash",
+      effort: "high",
+      keyId: "cred-1",
+      accounts: [],
+      canUsePlans: true,
+      workspaceAi: {
+        brain: "model",
+        ownerId: null,
+        servesYou: true,
+        key: { provider: "anthropic", label: "Claude da Acme" },
+      },
+    });
+
+  await renderApp(`/org/${ORG_ID}/agents/${LODI_ID}`, { api });
+  await settle(8);
+  await act(async () => fireEvent.click(row(/^Sua IA/)));
+  await settle(4);
+
+  const dialog = screen().getByRole("dialog", { name: "Quem pensa pelo Lodi para você" });
+  expect(within(dialog).getByRole("combobox", { name: "Conta" }).textContent).toContain("Claude da Acme");
+  expect(dialog.textContent).toContain("Modelo");
+  expect(dialog.textContent).toContain("Esforço");
+});
+
 /** Ana's Claude plan on the workspace's computer, as Contas de IA lists it. */
 const anaPlan = (ownerId: string | undefined) => ({
   ...(planOf(ownerId) as object),
@@ -159,7 +193,7 @@ const openSelect = async (combobox: HTMLElement) => {
   return screen().getAllByRole("option");
 };
 
-test("Sua IA is the one picker: A do workspace first, then the plans; picking it hands Lodi back to the workspace's", async () => {
+test("Sua IA uses the normal picker: the plans and the workspace's API keys, not a special workspace row", async () => {
   const state = withRightHand(seedState());
   const api = createFakeApi(state);
   fakeMachinesOf.get(api)?.setAiAccounts({
@@ -201,14 +235,14 @@ test("Sua IA is the one picker: A do workspace first, then the plans; picking it
   expect(account.querySelector(".aa-opt__name")?.textContent).toBe("Trabalho");
   const options = await openSelect(account);
   expect(options.map((o) => o.querySelector(".aa-row > span:first-child")?.textContent)).toEqual([
-    "A do workspace",
     "Trabalho",
+    "Claude da Acme",
   ]);
-  // Lodi's own AI takes no key of the workspace's: "A do workspace" is it.
-  expect(screen().queryByRole("group", { name: "Chaves de API" })).toBeNull();
-  await act(async () => fireEvent.click(options[0] as HTMLElement));
+  // The same named API keys an agent's picker lists, in the same group, are available to Lodi's own AI.
+  expect(screen().getByRole("group", { name: "Chaves de API" })).toBeTruthy();
+  await act(async () => fireEvent.click(options[1] as HTMLElement));
   await settle(8);
-  expect(sent).toEqual([{ scope: "mine", brain: "model" }]);
+  expect(sent).toEqual([{ scope: "mine", brain: "model", key: null, model: null, effort: null }]);
 });
 
 test("the workspace's AI: Modelo and Esforço beside each other, each saved as it is picked", async () => {

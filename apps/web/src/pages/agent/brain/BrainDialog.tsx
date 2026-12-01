@@ -205,7 +205,10 @@ function BrainFlow({
   );
   const screen: Screen = trail[trail.length - 1] ?? "glance";
   const [dir, setDir] = useState<"fwd" | "back">("fwd");
-  const choice = useAiChoice(org.id, { kind: "agent", agentId: agent.id });
+  const choice = useAiChoice(
+    org.id,
+    view.scope ? { kind: "lodi", agentId: agent.id, scope: view.scope } : { kind: "agent", agentId: agent.id },
+  );
   const [adding, setAdding] = useState<Adding>();
   const [othersOpen, setOthersOpen] = useState(false);
   const [arrived, setArrived] = useState<MachineAccount | null>(null);
@@ -824,7 +827,7 @@ function BrainFlow({
           />
           {accountNotes()}
           {offOn && view.brain !== "model" && <CliFetchLine machine={offOn} cli={CLI_OF_BRAIN[view.brain]} />}
-          {!empty && <AiChoiceFields state={choice} parts={["model", "effort"]} disabled={busy || !can("brain")} />}
+          <AiChoiceFields state={choice} parts={["model", "effort"]} disabled={busy || !can("brain")} />
           {modelLimit && (
             <SettingNote icon="alert" live>
               {modelLimit}
@@ -840,15 +843,13 @@ function BrainFlow({
               </span>
             </SettingNote>
           )}
-          {!empty && (
-            <div className="bd-lines">
-              <BrainLine
-                label={t("agentPage.work.brain.v2.more")}
-                value={s.speedOn ? t("aiHub.moreSpeed") : t("agentPage.work.brain.advanced.contents.model")}
-                onOpen={openMore}
-              />
-            </div>
-          )}
+          <div className="bd-lines">
+            <BrainLine
+              label={t("agentPage.work.brain.v2.more")}
+              value={s.speedOn ? t("aiHub.moreSpeed") : t("agentPage.work.brain.advanced.contents.model")}
+              onOpen={openMore}
+            />
+          </div>
           {s.kind === "model" && !can("model") && <SettingNote icon="lock">{adminsOnly}</SettingNote>}
         </>
       );

@@ -25808,6 +25808,9 @@
   "endpoint.choose": {
     "value": "Choose the models agents may use"
   },
+  "endpoint.images": {
+    "value": "Reads images"
+  },
   "endpoint.search": {
     "value": "Search models"
   },

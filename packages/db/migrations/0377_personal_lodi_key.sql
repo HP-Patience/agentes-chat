@@ -1,0 +1,2 @@
+ALTER TABLE "right_hand_brains" ADD COLUMN "credential_id" uuid;--> statement-breakpoint
+ALTER TABLE "right_hand_brains" ADD CONSTRAINT "right_hand_brains_credential_id_provider_credentials_id_fk" FOREIGN KEY ("credential_id") REFERENCES "public"."provider_credentials"("id") ON DELETE set null ON UPDATE no action;

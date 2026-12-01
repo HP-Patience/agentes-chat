@@ -62,6 +62,7 @@ import { AudienceChoice } from "@/components/AgentAudience";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { LookRows, modelOptions } from "@/components/AgentFields";
 import { RightHandApprovalsCard } from "@/components/ApprovalCover";
+import { useOpenAgentPanel } from "@/components/agent-panel-context";
 import { AiChoiceDialog } from "@/components/ai/AiChoiceDialog";
 import { PlanHold, usePlanHold } from "@/components/ai/plan-hold";
 import { useAgentComputer } from "@/components/computer/facts";
@@ -156,6 +157,7 @@ export function RightHandMineRow({ agent }: { agent: Agent }) {
   const { org, me } = useOrg();
   const dir = useDirectory(org.id);
   const connect = useConnectAi();
+  const openPanel = useOpenAgentPanel();
   const held = usePlanHold() !== null;
   const view = useAgentBrain(org.id, agent.id).data;
   const platform = usePlatformKey(org.id).data === true;
@@ -221,6 +223,19 @@ export function RightHandMineRow({ agent }: { agent: Agent }) {
         target={{ kind: "lodi", agentId: agent.id, scope: "mine" }}
         title={t("rightHand.settings.mineTitle", g)}
         note={t("rightHand.settings.mineOnly", g)}
+        links={
+          openPanel
+            ? [
+                {
+                  label: t("brain.picker.more"),
+                  onOpen: () => {
+                    setOpen(false);
+                    openPanel(agent.id, "settings", "brain:more");
+                  },
+                },
+              ]
+            : []
+        }
         // "Adicionar conta", at the account list's foot: Connect, its Back opening this again. On a billing hold nothing
         // connects before the plan, whose one way in is the hold's banner (ADR 0162).
         {...(connectMine && !held ? { onAdd: connectMine } : {})}

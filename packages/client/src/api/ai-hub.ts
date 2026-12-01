@@ -157,10 +157,12 @@ export function useAiChoice(orgId: string, target: AiChoiceTarget): AiChoiceStat
     autoModels: settings.data?.autoModels,
   });
   const view = brain.data;
+  const workspaceModel = target.kind === "lodi" && target.scope === "mine";
   const rows = aiChoiceRows(hub, {
     target,
     viewerId,
     current,
+    workspaceModel,
     // An agent's plan thinks on its computer; Lodi's on any.
     ...(target.kind === "agent" ? { machineId: view?.computer?.machineId ?? null } : {}),
     ...(target.kind === "agent" && view
@@ -182,16 +184,19 @@ export function useAiChoice(orgId: string, target: AiChoiceTarget): AiChoiceStat
         case "agent":
         case "lodi": {
           const scope = target.kind === "lodi" ? target.scope : undefined;
-          // On the API the model is the agent's own field (`…/brain` refuses one for the API brain); a person's own
-          // Lodi on the API is the workspace's, whose model isn't theirs to change.
+          // On an agent the API model is its own field (`…/brain` refuses one for the API brain). Lodi's own AI keeps
+          // its key, model and effort on that person's right-hand row instead.
           if (choice.brain === "model") {
             const { model, ...rest } = choice;
             const fields = {
               ...(choice.key !== undefined ? { credentialId: choice.key } : {}),
               ...(model ? { model } : {}),
             };
-            if (scope !== "mine" && Object.keys(fields).length > 0)
-              await api.agents.update(orgId, target.agentId, fields);
+            if (scope === "mine") {
+              await api.agents.setBrain(orgId, target.agentId, aiChoiceBrainInput(choice, scope));
+              return null;
+            }
+            if (Object.keys(fields).length > 0) await api.agents.update(orgId, target.agentId, fields);
             await api.agents.setBrain(orgId, target.agentId, aiChoiceBrainInput(rest, scope));
             return null;
           }
@@ -238,9 +243,9 @@ export function useAiChoice(orgId: string, target: AiChoiceTarget): AiChoiceStat
     rows,
     current,
     selected: rows.find((r) => r.selected) ?? null,
-    models: (row, t) => aiChoiceModels(t, row, { current, options: optionsFor(row), models: catalog }),
-    efforts: (row, model) => aiChoiceEfforts(row, model, optionsFor(row)),
-    choose: (row) => aiChoiceOf(row, current),
+    models: (row, t) => aiChoiceModels(t, row, { current, options: optionsFor(row), models: catalog, workspaceModel }),
+    efforts: (row, model) => aiChoiceEfforts(row, model, optionsFor(row), workspaceModel),
+    choose: (row) => aiChoiceOf(row, current, workspaceModel),
     save: (choice, options) => mutation.mutateAsync({ choice, ...(options?.preview ? { preview: true } : {}) }),
     saving: mutation.isPending,
     loading:

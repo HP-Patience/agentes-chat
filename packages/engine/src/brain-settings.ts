@@ -949,10 +949,12 @@ async function personalAgent(db: Database, agent: Agent, userId: string, account
   const mine: Agent = {
     ...agent,
     brain: own?.brain ?? "model",
+    model: own?.brain === "model" ? (own.brainModel ?? agent.model) : agent.model,
     brainModel: own ? personalModel(own, agent) : null,
     brainEffort: own?.brainEffort ?? null,
     brainAccountId: own?.brainAccountId ?? null,
     brainAccountLentBy: own?.brainAccountLentBy ?? null,
+    credentialId: own?.brain === "model" ? (own.credentialId ?? agent.credentialId) : agent.credentialId,
     planForOthers: false,
   };
   if (own && !own.brainAccountId && own.machineId && account === undefined) {
@@ -1040,13 +1042,15 @@ async function workspaceAi(db: Database, agent: Agent, userId: string): Promise<
 async function personalView(db: Database, userId: string, orgId: string, agent: Agent): Promise<AgentBrainView> {
   const mine = await personalAgent(db, agent, userId);
   const machine = await agentMachine(db, orgId, mine.machineId);
-  const [accounts, fallback] = await Promise.all([
+  const [accounts, fallback, key] = await Promise.all([
     brainAccounts(db, userId, orgId, mine, machine),
     workspaceAi(db, agent, userId),
+    mine.brain === "model" ? keyInUse(db, mine) : null,
   ]);
   return {
     ...view(mine, machine, [], accounts, userId),
     scope: "mine",
+    keyId: key?.id ?? null,
     workspaceAi: fallback,
     // It serves the caller alone: their own computer's sign-in too, as for any agent they own.
     onlyOwner: true,
@@ -1072,7 +1076,13 @@ async function setPersonalBrain(
     throw new ValidationError("Choose model, claude_code, codex or cursor", "brain.invalid");
   }
   const from = current
-    ? { brain: current.brain, model: current.brainModel, account: current.brainAccountId, effort: current.brainEffort }
+    ? {
+        brain: current.brain,
+        model: current.brainModel,
+        account: current.brainAccountId,
+        key: current.credentialId,
+        effort: current.brainEffort,
+      }
     : null;
   // Their DM's runs parked on a plan (its limit, its computer) go on with the new choice now, not at the old plan's reset.
   const audit = async (to: unknown) => {
@@ -1094,6 +1104,59 @@ async function setPersonalBrain(
   const signIn =
     onSignIn ||
     (input.account === null && typeof input.brain === "string" && isComputerBrain(input.brain as BrainKind));
+  // The workspace's API key may serve a key, model and effort of the person's own: they live on their right-hand row.
+  if (input.brain === "model" && (input.model !== undefined || input.effort !== undefined || input.key !== undefined)) {
+    const requestedModel =
+      input.model !== undefined ? input.model : current?.brain === "model" ? current.brainModel : null;
+    if (requestedModel !== null && requestedModel !== undefined && typeof requestedModel !== "string") {
+      throw new ValidationError("The model is a name", "brain.invalid_model");
+    }
+    const model = typeof requestedModel === "string" ? requestedModel.trim() || null : null;
+    if (input.effort !== undefined && input.effort !== null && !isBrainEffortSetting(input.effort)) {
+      throw new ValidationError("Choose auto, low, medium, high, xhigh or max", "brain.invalid_effort");
+    }
+    const effort =
+      input.effort !== undefined
+        ? (input.effort as BrainEffortSetting | null)
+        : current?.brain === "model"
+          ? current.brainEffort
+          : null;
+    const requestedKey = input.key !== undefined ? input.key : current?.brain === "model" ? current.credentialId : null;
+    if (requestedKey !== null && requestedKey !== undefined && typeof requestedKey !== "string") {
+      throw new ValidationError("The API key is a workspace key", "brain.invalid_key");
+    }
+    const credentialId = typeof requestedKey === "string" && requestedKey ? requestedKey : null;
+    if (credentialId) {
+      const [credential] = await db
+        .select({ id: schema.providerCredentials.id })
+        .from(schema.providerCredentials)
+        .where(
+          and(
+            eq(schema.providerCredentials.orgId, orgId),
+            eq(schema.providerCredentials.id, credentialId),
+            isNull(schema.providerCredentials.revokedAt),
+          ),
+        )
+        .limit(1);
+      if (!credential) throw new ValidationError("Choose a key of this workspace", "brain.invalid_key");
+    }
+    const values = {
+      brain: "model",
+      brainModel: model,
+      credentialId,
+      brainAccountId: null,
+      machineId: null,
+      brainAccountLentBy: null,
+      brainEffort: effort ?? null,
+      updatedAt: new Date(),
+    };
+    await db
+      .insert(schema.rightHandBrains)
+      .values({ orgId, userId, ...values })
+      .onConflictDoUpdate({ target: [schema.rightHandBrains.orgId, schema.rightHandBrains.userId], set: values });
+    await audit({ brain: "model", key: credentialId, model, effort: effort ?? null });
+    return personalView(db, userId, orgId, agent);
+  }
   if (input.brain === "model" || (input.account === null && !signIn)) {
     if (current) {
       await db
@@ -1184,6 +1247,7 @@ async function setPersonalBrain(
   const values = {
     brain,
     brainModel: model,
+    credentialId: null,
     brainAccountId: account.id,
     machineId: null,
     brainAccountLentBy: lentBy,
@@ -1292,6 +1356,7 @@ async function setPersonalSignIn(
   const values = {
     brain,
     brainModel: model,
+    credentialId: null,
     brainAccountId: null,
     machineId: machine.id,
     brainAccountLentBy: null,
@@ -1377,6 +1442,8 @@ export interface AgentBrainInput {
    * Omitted = keep it (cleared when the brain kind changes).
    */
   account?: unknown;
+  /** The team's right hand's `mine`: the workspace API key the person's own Lodi calls with. */
+  key?: unknown;
   /** The account thinks for another agent: take it from that one, which loses it (`releaseAgents`). */
   moveAccount?: unknown;
   /** "Só esta conta" (ADR 0041 §6). Omitted = keep it. */

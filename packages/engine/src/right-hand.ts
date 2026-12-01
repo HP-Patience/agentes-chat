@@ -374,7 +374,9 @@ export async function locksTurn(
 }
 
 type ThinkingAgent = Pick<Agent, "orgId" | "brainAccountId" | "machineId"> &
-  Partial<Pick<Agent, "builtin" | "ownerUserId" | "brain" | "brainModel" | "brainEffort" | "brainAccountLentBy">> &
+  Partial<
+    Pick<Agent, "builtin" | "ownerUserId" | "brain" | "brainModel" | "brainEffort" | "brainAccountLentBy" | "model">
+  > &
   Partial<Pick<Agent, "planForOthers" | "credentialId">>;
 
 /** A person's own AI for the right hand (§11): their row, null when their DM thinks with the workspace's. */
@@ -621,10 +623,14 @@ export async function withPersonalBrain<T extends ThinkingAgent>(
     agent: {
       ...agent,
       brain: own.brain,
+      model: own.brain === "model" ? (own.brainModel ?? agent.model) : agent.model,
       brainModel: personalModel(own, agent),
       brainEffort: own.brainEffort,
       brainAccountId: own.brainAccountId,
       brainAccountLentBy: own.brainAccountLentBy,
+      ...(own.brain === "model"
+        ? { credentialId: ("credentialId" in own ? own.credentialId : null) ?? agent.credentialId }
+        : {}),
     },
     own: true,
     signedInOn: "machineId" in own && !own.brainAccountId ? own.machineId : null,

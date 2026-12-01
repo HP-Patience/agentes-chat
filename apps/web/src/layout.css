@@ -11371,8 +11371,7 @@ html:not([data-pointer]) .agp-cell:focus-visible {
   grid-column: 2 / -1;
 }
 .endpoint-model__options {
-  display: flex;
-  align-items: center;
+  display: grid;
   gap: var(--space-2);
   min-inline-size: 0;
 }
@@ -11380,13 +11379,12 @@ html:not([data-pointer]) .agp-cell:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  white-space: nowrap;
+  justify-self: start;
 }
 .endpoint-model__prices {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--space-2);
-  flex: 1;
   min-inline-size: 0;
 }
 .endpoint-checks {

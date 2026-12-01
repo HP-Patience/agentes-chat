@@ -106,12 +106,16 @@ describe("aiChoiceRows: one list for every picker", () => {
     ]);
   });
 
-  test("Lodi's A do workspace carries the workspace's default key, so its row says which it is", () => {
+  test("Lodi's own AI lists the workspace's API keys like any other agent", () => {
     const target = { kind: "lodi", agentId: "l", scope: "mine" } as const;
-    const [withKey] = aiChoiceRows(hub([], [key("k1"), key("k2", { isDefault: true })]), ctx({ target }));
-    expect([withKey?.type, withKey?.apiKey?.id]).toEqual(["workspace", "k2"]);
-    const [noKey] = aiChoiceRows(hub([], [key("k1")]), ctx({ target }));
-    expect(noKey?.apiKey).toBeUndefined();
+    const rows = aiChoiceRows(
+      hub([], [key("k1"), key("k2", { isDefault: true })]),
+      ctx({ target, current: { brain: "model", usesKey: "k1" } }),
+    );
+    expect(rows.map((r) => [r.type, r.apiKey?.id, r.selected])).toEqual([
+      ["key", "k1", true],
+      ["key", "k2", false],
+    ]);
   });
 
   test("the logins of one account are one row, the one thinking selected", () => {
@@ -120,17 +124,13 @@ describe("aiChoiceRows: one list for every picker", () => {
     expect(rows.map((r) => [r.key, r.selected])).toEqual([["l2", true]]);
   });
 
-  test("Lodi: A do workspace first for the viewer's own, no keys there; the workspace's takes only accounts everyone uses", () => {
+  test("Lodi mine shares the normal account list; the workspace's takes only accounts everyone uses", () => {
     const h = hub(
       [account("w1"), account("w2", { permissions: { manage: only, use: only, reply: only } })],
       [key("k1")],
     );
     const mine = aiChoiceRows(h, ctx({ target: { kind: "lodi", agentId: "l", scope: "mine" } }));
-    expect(mine.map((r) => [r.key, r.selected])).toEqual([
-      ["workspace", true],
-      ["w1", false],
-      ["w2", false],
-    ]);
+    expect(mine.map((r) => r.key)).toEqual(["w1", "w2", "key:k1"]);
     const workspace = aiChoiceRows(h, ctx({ target: { kind: "lodi", agentId: "l", scope: "workspace" } }));
     expect(workspace.map((r) => [r.key, r.usable])).toEqual([
       ["w1", true],
@@ -185,6 +185,7 @@ describe("what a row chooses and saves", () => {
       effort: "high",
     });
     expect(aiChoiceSetup(aiChoiceOf(other, null))).toEqual({ brain: "model", model: null, key: "k2", effort: null });
+    expect(aiChoiceBrainInput(aiChoiceOf(other, null), "mine")).toMatchObject({ key: "k2" });
     expect(aiChoiceSetup(aiChoiceOf(plan, current))).toMatchObject({ machineId: "m1", account: "w1" });
   });
 
@@ -203,6 +204,23 @@ describe("what a row chooses and saves", () => {
     // A model the catalog doesn't list takes up to high; Claude 5.5's row lists every level.
     expect(aiChoiceEfforts(k, "claude-a", [])).toEqual(["low", "medium", "high"]);
     expect(aiChoiceEfforts(k, "claude-opus-5-5", [])).toEqual(["low", "medium", "high", "xhigh", "max"]);
+  });
+
+  test("Lodi's own workspace key still lets the person choose their model and effort", () => {
+    const target = { kind: "lodi", agentId: "l", scope: "mine" } as const;
+    const [workspaceKey] = aiChoiceRows(hub([], [key("k1", { isDefault: true })]), ctx({ target }));
+    if (!workspaceKey) throw new Error("row");
+    const models: Model[] = [
+      { id: "deepseek-v4", label: "DeepSeek V4", provider: "anthropic", inputUsdPerMTok: 1, outputUsdPerMTok: 1 },
+    ];
+    const current = { brain: "model" as const, model: "deepseek-v4", effort: "high" as const };
+
+    expect(aiChoiceModels(t, workspaceKey, { current, options: [], models })).toEqual([
+      { value: "auto", label: "brain.auto.label", sub: "brain.auto.hint", checked: false },
+      { value: "deepseek-v4", label: "DeepSeek V4", checked: true },
+    ]);
+    expect(aiChoiceEfforts(workspaceKey, "deepseek-v4", [])).toEqual(["low", "medium", "high"]);
+    expect(aiChoiceOf(workspaceKey, current)).toEqual({ ...current, key: null });
   });
 
   test("the current choice as each target's own view says it", () => {

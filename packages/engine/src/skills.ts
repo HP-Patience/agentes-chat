@@ -32,7 +32,7 @@ export type SkillRow = typeof skills.$inferSelect;
  * a version is held in memory whole while it installs, so they bound that too.
  */
 export const SKILL_LIMITS = {
-  maxFiles: 3000,
+  maxFiles: 10_000,
   maxBytes: SKILL_TEXT_BYTES,
   assetBytes: SKILL_ASSET_BYTES,
   imageBytes: 3_750_000,

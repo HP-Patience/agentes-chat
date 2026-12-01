@@ -7375,6 +7375,8 @@ export interface AgentBrainInput {
   onlyOwner?: boolean;
   /** One of the viewer's own accounts; null = "Conta deste computador". */
   account?: string | null;
+  /** The team's right hand, `mine`: the workspace API key that person's own Lodi calls. Null = the shared one. */
+  key?: string | null;
   /** The account thinks for another agent: take it from that one. */
   moveAccount?: boolean;
   /** "Só esta conta". Omitted = keep. */

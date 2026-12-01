@@ -326,14 +326,6 @@ export function EndpointForm({
                     />
                     {m.on && (
                       <span className="endpoint-model__options">
-                        <span className="endpoint-model__images">
-                          <Checkbox
-                            id={`${ids}-img-${m.id}`}
-                            checked={m.images ?? defaultReadsImages(m.id)}
-                            onCheckedChange={(images) => setModel(m.id, { images })}
-                          />
-                          <label htmlFor={`${ids}-img-${m.id}`}>{t("endpoint.images")}</label>
-                        </span>
                         <span className="endpoint-model__prices">
                           <Input
                             aria-label={t("endpoint.priceIn", { model: m.id })}
@@ -351,6 +343,14 @@ export function EndpointForm({
                             invalid={problem !== null}
                             onChange={(e) => setModel(m.id, { output: e.target.value })}
                           />
+                        </span>
+                        <span className="endpoint-model__images">
+                          <Checkbox
+                            id={`${ids}-img-${m.id}`}
+                            checked={m.images ?? defaultReadsImages(m.id)}
+                            onCheckedChange={(images) => setModel(m.id, { images })}
+                          />
+                          <label htmlFor={`${ids}-img-${m.id}`}>{t("endpoint.images")}</label>
                         </span>
                       </span>
                     )}
