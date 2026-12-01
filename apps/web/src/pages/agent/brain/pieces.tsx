@@ -1,12 +1,21 @@
 import type { BrainSpeed, PlanUsage } from "@agenteschat/client";
 import { SPEEDS } from "@agenteschat/client/lib/brain-advanced";
-import { autoContextLine, type ContextLimit, contextSize } from "@agenteschat/client/lib/context-limits";
+import {
+  autoContextLine,
+  CONTEXT_LIMITS,
+  type ContextLimit,
+  contextSize,
+  isContextLimit,
+  MAX_CONTEXT_LIMIT,
+  MIN_CONTEXT_LIMIT,
+} from "@agenteschat/client/lib/context-limits";
 import { planMeterText } from "@agenteschat/client/lib/plan-usage";
 import { AUTO } from "@agenteschat/client/lib/providers";
 import {
   cx,
   Icon,
   InfoHint,
+  Input,
   planLevel,
   planLine,
   planWindows,
@@ -221,7 +230,7 @@ export function SpeedField({ value, onChange }: { value: BrainSpeed; onChange: (
   );
 }
 
-/** The context limit: Automático, then the sizes under the model's window, with what the chosen one means. */
+/** The context limit: Automático, the presets under the model's window, or any whole size the person types. */
 export function ContextField({
   value,
   options,
@@ -235,21 +244,54 @@ export function ContextField({
   onChange: (value: ContextLimit | null) => void;
 }) {
   const { t } = useTranslation();
-  const shown = value !== null && options.includes(value) ? value : null;
+  const shown = value;
+  const choices = shown !== null && !options.includes(shown) ? [...options, shown].sort((a, b) => a - b) : options;
+  const preset = shown !== null && (CONTEXT_LIMITS as readonly number[]).includes(shown);
+  const [custom, setCustom] = useState(() => (shown !== null && !preset ? String(shown) : ""));
+  useEffect(() => {
+    setCustom(shown !== null && !preset ? String(shown) : "");
+  }, [shown, preset]);
+  const typed = custom.trim() ? Number(custom) : null;
+  const invalid = typed !== null && !isContextLimit(typed);
   return (
     <>
       <Segmented
         className="agp-brainseg"
         label={t("agentPage.work.brain.context")}
         value={shown === null ? AUTO : String(shown)}
-        onValueChange={(v) => onChange(v === AUTO ? null : (options.find((n) => String(n) === v) ?? null))}
+        onValueChange={(v) => onChange(v === AUTO ? null : (choices.find((n) => String(n) === v) ?? null))}
         options={[
           { value: AUTO, label: t("brain.auto.label") },
-          ...options.map((n) => ({ value: String(n), label: contextSize(n) })),
+          ...choices.map((n) => ({ value: String(n), label: contextSize(n) })),
         ]}
       />
+      <div className="bd-context-custom">
+        <Input
+          aria-label={t("agentPage.work.brain.contextCustom")}
+          placeholder={t("agentPage.work.brain.contextCustomPlaceholder")}
+          inputMode="numeric"
+          value={custom}
+          invalid={invalid}
+          onChange={(e) => {
+            const text = e.target.value.replace(/[^\d]/g, "");
+            setCustom(text);
+            const n = Number(text);
+            if (text && isContextLimit(n)) onChange(n);
+          }}
+        />
+        <span className="bd-context-custom__unit">{t("agentPage.work.brain.contextCustomUnit")}</span>
+      </div>
+      {invalid && (
+        <p className="bd-fold__hint bd-context-custom__error">
+          {t("agentPage.work.brain.contextCustomInvalid", { min: MIN_CONTEXT_LIMIT, max: MAX_CONTEXT_LIMIT })}
+        </p>
+      )}
       <p className="bd-fold__hint">
-        {shown === null ? autoContextLine(t, kind) : t(`agentPage.work.brain.contextText.${shown}`)}
+        {shown === null
+          ? autoContextLine(t, kind)
+          : preset
+            ? t(`agentPage.work.brain.contextText.${shown as (typeof CONTEXT_LIMITS)[number]}`)
+            : t("agentPage.work.brain.contextText.custom", { size: contextSize(shown) })}
       </p>
     </>
   );

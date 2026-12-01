@@ -6048,8 +6048,13 @@
           "400000": "能记住很多内容，每次回复比 1M 更便宜。",
           "1000000": "记得最多。每次回复都会重读全部内容：更慢，也更贵。",
           "auto": "使用模型支持的大小。",
-          "autoSummarizes": "在 Claude Code 和 Codex 上，达到 {{size}} 时总结对话。"
+          "autoSummarizes": "在 Claude Code 和 Codex 上，达到 {{size}} 时总结对话。",
+          "custom": "最多记住 {{size}}；仍受模型自身窗口限制。"
         },
+        "contextCustom": "自定义上下文窗口",
+        "contextCustomPlaceholder": "Token 数，如 128000",
+        "contextCustomUnit": "tokens",
+        "contextCustomInvalid": "请输入 {{min}} 到 {{max}} 之间的整数。",
         "advanced": {
           "title": "高级设置",
           "answers": "回复对象",

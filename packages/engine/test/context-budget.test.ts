@@ -144,7 +144,14 @@ describe("estimate", () => {
     expect(contextLimitsFor(1_048_576)).toEqual([200_000, 400_000, 1_000_000]);
     expect(contextLimitsFor(400_000)).toEqual([200_000, 400_000]);
     expect(contextLimitsFor(128_000)).toEqual([]);
-    expect([isContextLimit(400_000), isContextLimit(300_000), isContextLimit("400000")]).toEqual([true, false, false]);
+    expect([
+      isContextLimit(400_000),
+      isContextLimit(300_000),
+      isContextLimit(128_000),
+      isContextLimit("400000"),
+      isContextLimit(999),
+      isContextLimit(10_000_001),
+    ]).toEqual([true, true, true, false, false, false]);
     expect([contextWindowWithin(1_000_000, 400_000), contextWindowWithin(200_000, 400_000)]).toEqual([
       400_000, 200_000,
     ]);

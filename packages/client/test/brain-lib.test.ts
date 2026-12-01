@@ -15,7 +15,7 @@ import {
   shownEffort,
   viewSpeedFits,
 } from "../src/lib/brain-advanced";
-import { autoContextLine } from "../src/lib/context-limits";
+import { autoContextLine, contextChoices } from "../src/lib/context-limits";
 
 describe("the engine an agent thinks with", () => {
   test("agents.brain maps to its engine; the API and anything unknown is the agent itself", () => {
@@ -245,5 +245,14 @@ describe("the line under Automático for the context", () => {
     expect(autoContextLine(t, "codex")).toBe("agentPage.work.brain.contextText.autoSummarizes 200K");
     for (const kind of ["model", "cursor", "opencode", "antigravity", null])
       expect(autoContextLine(t, kind)).toBe("agentPage.work.brain.contextText.auto");
+  });
+});
+
+describe("the context sizes offered", () => {
+  test("the presets under the model's window, plus a saved custom size in order", () => {
+    expect(contextChoices({ contextWindow: 200_000 })).toEqual([200_000]);
+    expect(contextChoices({ contextWindow: 200_000 }, 128_000)).toEqual([128_000, 200_000]);
+    expect(contextChoices({ contextWindow: 200_000 }, 400_000)).toEqual([200_000, 400_000]);
+    expect(contextChoices(undefined, 300_000)).toEqual([200_000, 300_000, 400_000, 1_000_000]);
   });
 });

@@ -263,6 +263,8 @@ export function currentOf(
       brain: AiChoice["brain"];
       account: string | null;
       model: string | null;
+      /** The model brain's own API model (`agents.model`); older servers omit it. */
+      apiModel?: string | null;
       effort: AiChoice["effort"];
       computer: { machineId: string } | null;
       keyId?: string | null;
@@ -288,7 +290,7 @@ export function currentOf(
         brain: b.brain,
         account: b.brain === "model" ? null : b.account,
         machineId: b.computer?.machineId ?? null,
-        model: b.model,
+        model: b.brain === "model" ? (b.apiModel ?? null) : b.model,
         effort: b.effort,
         ...(b.brain === "model" && b.keyId ? { usesKey: b.keyId } : {}),
       };

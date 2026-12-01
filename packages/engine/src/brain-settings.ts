@@ -683,6 +683,8 @@ export interface AgentBrainView {
   model: string | null;
   /** What it runs with (`model ?? defaultModel`), null for the model brain: its model is the agent's own `model`. */
   effectiveModel: string | null;
+  /** On the model brain: the agent's own API model (`agents.model`), which `model` omits. */
+  apiModel?: string | null;
   /**
    * Deprecated, read-only: phone builds without the switches' removal still draw them from these, so they say what
    * happens. Always false: the API never stands in for a computer brain (ADR 0032's 2026-11-15 addendum).
@@ -898,6 +900,7 @@ function view(
     brain,
     model: brain === "model" ? null : agent.brainModel,
     effectiveModel: brain === "model" ? null : (agent.brainModel ?? defaultBrainModel(brain)),
+    ...(brain === "model" ? { apiModel: agent.model } : {}),
     fallback: false,
     extraUsage: paysExtraUsage(agent),
     computer: machine
@@ -1511,7 +1514,7 @@ export async function setAgentBrain(
   // The right hand has no speed of its own: each person's DM thinks with their plan.
   const speed = rightHand || input.speed === undefined ? agent.brainSpeed : input.speed;
   if (input.contextTokens !== undefined && input.contextTokens !== null && !isContextLimit(input.contextTokens)) {
-    throw new ValidationError("Choose 200000, 400000 or 1000000 tokens", "brain.invalid_context");
+    throw new ValidationError("Choose a context window from 1000 to 10000000 tokens", "brain.invalid_context");
   }
   const contextTokens =
     input.contextTokens === undefined ? agent.contextTokens : (input.contextTokens as number | null);

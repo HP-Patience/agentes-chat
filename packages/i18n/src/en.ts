@@ -6848,7 +6848,12 @@ export const en = {
           "200000": "Cheaper and faster. Summarizes early in long conversations.",
           "400000": "Remembers a lot, and each answer costs less than with 1M.",
           "1000000": "Remembers the most. Each answer rereads everything: slower and pricier.",
+          custom: "Remembers up to {{size}}. The model's own window still caps it.",
         },
+        contextCustom: "Custom context window",
+        contextCustomPlaceholder: "Tokens, like 128000",
+        contextCustomUnit: "tokens",
+        contextCustomInvalid: "Use a whole number from {{min}} to {{max}}.",
         advanced: {
           title: "Advanced settings",
           answers: "Who it answers",

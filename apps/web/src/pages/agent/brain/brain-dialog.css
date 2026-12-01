@@ -333,6 +333,22 @@ html:not([data-pointer]) .bd-line:focus-visible {
   line-height: 18px;
   text-wrap: pretty;
 }
+.bd-context-custom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bd-context-custom .ac-input {
+  flex: 1;
+  min-inline-size: 0;
+}
+.bd-context-custom__unit {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+.bd-context-custom__error {
+  color: var(--danger);
+}
 @media (prefers-reduced-motion: reduce) {
   .bd-fold,
   .bd-line__chev {

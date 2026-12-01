@@ -476,6 +476,7 @@ export function useBrainState(view: AgentBrain, opts: { added: readonly MachineA
         : plan
           ? { modelId: planModelOf(plan, view.effectiveModel).id }
           : option?.models.find((m) => m.value === (view.effectiveModel ?? option?.defaultModel)),
+    savedContext,
   );
   const shownContext = savedContext !== null && contextOptions.includes(savedContext) ? savedContext : null;
   const moreLine = advancedContents(t, { kind, autoModel: isAuto(modelNow), speed: speedOn });

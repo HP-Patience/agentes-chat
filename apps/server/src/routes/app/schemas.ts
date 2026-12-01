@@ -18,7 +18,13 @@ import {
   WALLPAPER_PHOTO_PATH,
   WORKSPACE_MODES,
 } from "@agenteschat/engine";
-import { CONTEXT_LIMITS, ENDPOINT_STYLES, MODEL_TIERS, PROVIDER_IDS } from "@agenteschat/providers";
+import {
+  ENDPOINT_STYLES,
+  MAX_CONTEXT_LIMIT,
+  MIN_CONTEXT_LIMIT,
+  MODEL_TIERS,
+  PROVIDER_IDS,
+} from "@agenteschat/providers";
 import { z } from "@hono/zod-openapi";
 
 /** What we do to the workspace's own computer (`shownMaintenance`, ADR 0257), which the apps say instead of offline. */
@@ -1236,10 +1242,15 @@ export const BrainEffortSetting = z.enum([...BRAIN_EFFORTS, "auto"]).openapi("Br
   description: "A `BrainEffort`, or `auto`: the judge picks low, medium or high for each run.",
 });
 
-/** The context limits an agent may choose (`CONTEXT_LIMITS`), in tokens. */
+/** The context window an agent may keep, in tokens: any whole number in the allowed range. */
 export const ContextLimit = z
-  .literal(CONTEXT_LIMITS)
-  .openapi("ContextLimit", { description: "The most context an agent reads, in tokens: 200000, 400000 or 1000000." });
+  .number()
+  .int()
+  .min(MIN_CONTEXT_LIMIT)
+  .max(MAX_CONTEXT_LIMIT)
+  .openapi("ContextLimit", {
+    description: `The most context an agent reads, in tokens: any whole number from ${MIN_CONTEXT_LIMIT} to ${MAX_CONTEXT_LIMIT}.`,
+  });
 
 export const CommandApproval = z.enum(["always", "low_risk_auto", "never"]).openapi({
   description:
@@ -1380,6 +1391,10 @@ export const AgentBrain = z
       description:
         'What a computer brain runs with (`model` or its default). Null for the `model` brain, which is not "no model": read the agent\'s `model` and `credentialId`.',
     }),
+    apiModel: z.string().nullable().optional().openapi({
+      description:
+        "On the `model` brain: the agent's own API model (`agents.model`), which `model` omits. Older servers omit it.",
+    }),
     fallback: z.literal(false).openapi({
       deprecated: true,
       description: "Always false: the API never answers for a computer brain. Older phone builds still draw it.",
@@ -1455,7 +1470,7 @@ export const AgentBrain = z
 export const AgentSetup = z
   .object({
     brain: BrainKind,
-    model: z.string().max(80).nullable().openapi({
+    model: z.string().max(250).nullable().openapi({
       description:
         "The API brain: the agent's model (`auto` or a catalog id). A computer brain: its model as `PUT …/brain` takes it; null = the brain's default.",
     }),

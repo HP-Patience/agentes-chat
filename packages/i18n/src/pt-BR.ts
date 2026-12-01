@@ -6721,7 +6721,12 @@ export const ptBR = {
           "200000": "Mais barato e rápido. Resume cedo em conversas longas.",
           "400000": "Lembra bastante, e cada resposta custa menos que com 1M.",
           "1000000": "Lembra o máximo. Cada resposta relê tudo: mais lenta e cara.",
+          custom: "Lembra até {{size}}. A janela do próprio modelo ainda limita.",
         },
+        contextCustom: "Janela de contexto personalizada",
+        contextCustomPlaceholder: "Tokens, como 128000",
+        contextCustomUnit: "tokens",
+        contextCustomInvalid: "Use um número inteiro de {{min}} a {{max}}.",
         /** "Configuração avançada": a row in the brain's card that opens a smaller dialog over "Quem pensa". */
         advanced: {
           title: "Configuração avançada",

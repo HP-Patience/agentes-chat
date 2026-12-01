@@ -21,9 +21,14 @@ const planWindow = (modelId: string | undefined) => (modelId?.endsWith("[1m]") ?
  */
 export function contextChoices(
   model: { contextWindow?: number; modelId?: string } | undefined,
+  /** A saved size not among the presets stays a choice; the model's window still caps what runs. */
+  current?: ContextLimit | null,
 ): readonly ContextLimit[] {
   const window = model?.contextWindow ?? planWindow(model?.modelId);
-  return window ? contextLimitsFor(window) : CONTEXT_LIMITS;
+  const limits: ContextLimit[] = window ? contextLimitsFor(window) : [...CONTEXT_LIMITS];
+  return current !== null && current !== undefined && !limits.includes(current)
+    ? [...limits, current].sort((a, b) => a - b)
+    : limits;
 }
 
 /** The line under "Automático" for an agent's program: where it summarises, when we set that, else the model's window. */

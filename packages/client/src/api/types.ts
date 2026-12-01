@@ -7077,6 +7077,8 @@ export interface AgentBrain {
   /** As stored; null = the brain's default. */
   model: string | null;
   effectiveModel: string | null;
+  /** On the model brain: the agent's own API model (`agents.model`), which `model` omits. */
+  apiModel?: string | null;
   /** `os`: its system, where a plan doesn't run there (absent: an older server). */
   computer: { machineId: string; name: string; online: boolean; os?: string } | null;
   options: BrainOption[];

@@ -214,6 +214,22 @@ describe("what a row chooses and saves", () => {
         },
       ),
     ).toEqual({ brain: "claude_code", account: "w1", machineId: "m1", model: null, effort: "auto" });
+    // The model brain keeps the agent's own API model (`apiModel`), not the brain view's always-null `model`.
+    expect(
+      currentOf(
+        { kind: "agent", agentId: "a" },
+        {
+          brain: {
+            brain: "model",
+            account: null,
+            model: null,
+            apiModel: "custom:k:m",
+            effort: "high",
+            computer: null,
+          },
+        },
+      ),
+    ).toEqual({ brain: "model", account: null, machineId: null, model: "custom:k:m", effort: "high" });
     expect(
       currentOf(
         { kind: "autoTier", provider: "openrouter", tier: "large" },

@@ -4,8 +4,12 @@
  * smaller one wins at run time, so changing the model never needs the limit changed.
  */
 export const CONTEXT_LIMITS = [200_000, 400_000, 1_000_000] as const;
-export type ContextLimit = (typeof CONTEXT_LIMITS)[number];
-export const isContextLimit = (v: unknown): v is ContextLimit => (CONTEXT_LIMITS as readonly unknown[]).includes(v);
+/** The smallest and largest context window an agent may keep, in tokens; anything whole between them is allowed. */
+export const MIN_CONTEXT_LIMIT = 1_000;
+export const MAX_CONTEXT_LIMIT = 10_000_000;
+export type ContextLimit = number;
+export const isContextLimit = (v: unknown): v is ContextLimit =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= MIN_CONTEXT_LIMIT && v <= MAX_CONTEXT_LIMIT;
 
 /**
  * "Automático" on Claude Code and Codex: they summarise here, not at the model's window, since every step of a long

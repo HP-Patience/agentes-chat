@@ -503,7 +503,7 @@ describe("Criar agente: what a new agent could think with", () => {
 });
 
 describe("context window (Configuração avançada)", () => {
-  test("any brain keeps a limit from CONTEXT_LIMITS through a switch; anything else is refused; audited", async () => {
+  test("any whole window in range is kept through a switch; out of range and non-numbers are refused; audited", async () => {
     const { fx, deps, row, audits } = await world();
     const onApi = await setAgentBrain(deps, fx.owner.id, fx.org.id, fx.agent.id, { contextTokens: 400_000 });
     expect(onApi).toMatchObject({ brain: "model", contextTokens: 400_000 });
@@ -518,11 +518,15 @@ describe("context window (Configuração avançada)", () => {
     expect((await setAgentBrain(deps, fx.owner.id, fx.org.id, fx.agent.id, { model: "opus" })).contextTokens).toBe(
       400_000,
     );
-    for (const bad of [300_000, "400000", -1, 2_000_000]) {
+    for (const bad of [999, "400000", -1, 10_000_001]) {
       await expect(
         setAgentBrain(deps, fx.owner.id, fx.org.id, fx.agent.id, { contextTokens: bad }),
       ).rejects.toBeInstanceOf(ValidationError);
     }
+    // A custom window, not one of the presets, is kept too.
+    expect(
+      (await setAgentBrain(deps, fx.owner.id, fx.org.id, fx.agent.id, { contextTokens: 300_000 })).contextTokens,
+    ).toBe(300_000);
     // Null: the model's own window again.
     expect(
       (await setAgentBrain(deps, fx.owner.id, fx.org.id, fx.agent.id, { contextTokens: null })).contextTokens,
