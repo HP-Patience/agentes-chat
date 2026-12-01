@@ -6861,6 +6861,17 @@ export const useSkills = (orgId: string, enabled = true) => {
   return useQuery({ queryKey: keys.skills(orgId), queryFn: () => api.skills.list(orgId), enabled, retry: false });
 };
 
+/** The desktop's personal skill library; unavailable on a server that runs elsewhere. */
+export const useLocalSkills = (orgId: string, enabled = true) => {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.localSkills(orgId),
+    queryFn: () => api.skills.localSkills(orgId),
+    enabled,
+    retry: false,
+  });
+};
+
 /** "Agentes melhoram as skills sozinhos" for the workspace; on when the server doesn't say (older servers). */
 export const useSkillSettings = (orgId: string, enabled = true) => {
   const api = useApi();
@@ -7012,7 +7023,7 @@ type SkillChange =
       type: "import";
       input: (
         | { url: string; list?: boolean; forAgentId?: string }
-        | { zipBase64: string }
+        | { zipBase64: string; forAgentId?: string }
         | { fileId: string; list?: boolean; forAgentId?: string }
       ) & {
         personal?: boolean;
@@ -7021,7 +7032,15 @@ type SkillChange =
     }
   | { type: "importPicked"; url: string; paths: string[]; forAgentId?: string; personal?: boolean }
   | { type: "importPickedFile"; fileId: string; paths: string[]; forAgentId?: string; personal?: boolean }
-  | { type: "importPickedZip"; zipBase64: string; paths: string[]; personal?: boolean; upload?: UploadOptions }
+  | {
+      type: "importPickedZip";
+      zipBase64: string;
+      paths: string[];
+      forAgentId?: string;
+      personal?: boolean;
+      upload?: UploadOptions;
+    }
+  | { type: "importLocal"; folders: string[]; forAgentId?: string; personal?: boolean }
   | { type: "create"; input: SkillInput }
   | { type: "update"; id: string; patch: SkillPatch }
   | { type: "reimport"; id: string }
@@ -7047,7 +7066,16 @@ export function useSkillAction(orgId: string, { silent = false } = {}) {
         case "importPickedFile":
           return api.skills.importPickedFile(orgId, action.fileId, action.paths, action.forAgentId, action.personal);
         case "importPickedZip":
-          return api.skills.importPickedZip(orgId, action.zipBase64, action.paths, action.personal, action.upload);
+          return api.skills.importPickedZip(
+            orgId,
+            action.zipBase64,
+            action.paths,
+            action.forAgentId,
+            action.personal,
+            action.upload,
+          );
+        case "importLocal":
+          return api.skills.importLocal(orgId, action.folders, action.forAgentId, action.personal);
         case "create":
           return api.skills.create(orgId, action.input);
         case "update":

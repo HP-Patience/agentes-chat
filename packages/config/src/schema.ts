@@ -1214,6 +1214,16 @@ export const envVars = {
     section: "Storage",
     example: "/data/files",
   },
+  LOCAL_SKILLS_DIR: {
+    schema: z
+      .string()
+      .regex(/^(\/|[A-Za-z]:[\\/]|\\\\)/, "must be an absolute path")
+      .optional(),
+    description:
+      "Absolute path of this computer's personal skill library for the desktop app's Skill installer. Unset: `~/.agents/skills`. Only local installs (`INSTALL_MODE` desktop or native on a loopback address) can read it.",
+    section: "Agents",
+    example: "C:\\Users\\me\\.agents\\skills",
+  },
   S3_ENDPOINT: {
     schema: z.url().optional(),
     description:

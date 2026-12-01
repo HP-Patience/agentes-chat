@@ -221,6 +221,8 @@ import type {
   JoinRequest,
   LearnedSkill,
   LiveActivityInput,
+  LocalSkillInstallResult,
+  LocalSkills,
   LocalSpeech,
   Machine,
   MachineAccess,
@@ -1520,11 +1522,20 @@ export interface ApiClient {
       orgId: string,
       input: (
         | { url: string; list?: boolean; forAgentId?: string }
-        | { zipBase64: string }
+        | { zipBase64: string; forAgentId?: string }
         | { fileId: string; list?: boolean; forAgentId?: string }
       ) & { personal?: boolean },
       upload?: UploadOptions,
     ): Promise<SkillDetail | SkillPick>;
+    /** The personal skill folders on this computer (`~/.agents/skills`), when this is a local install. */
+    localSkills(orgId: string): Promise<LocalSkills>;
+    /** Install picked folders from that library, on for `forAgentId` when given. */
+    importLocal(
+      orgId: string,
+      folders: string[],
+      forAgentId?: string,
+      personal?: boolean,
+    ): Promise<LocalSkillInstallResult>;
     /** Installs the skills picked among a link's choices (their `path`), on for `forAgentId` as `import` does. */
     importPicked(
       orgId: string,
@@ -1549,6 +1560,7 @@ export interface ApiClient {
       orgId: string,
       zipBase64: string,
       paths: string[],
+      forAgentId?: string,
       personal?: boolean,
       upload?: UploadOptions,
     ): Promise<SkillDetail[]>;

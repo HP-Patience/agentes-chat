@@ -1,5 +1,5 @@
 import type { Skill } from "@agenteschat/client";
-import { useAgentSkills, useSkillAction, useSkillSettings, useSkills } from "@agenteschat/client";
+import { useAgentSkills, useLocalSkills, useSkillAction, useSkillSettings, useSkills } from "@agenteschat/client";
 import { cardInstallAgent, cardInstallOf } from "@agenteschat/client/lib/action-cards";
 import { agentGrammar } from "@agenteschat/client/lib/grammar";
 import { can } from "@agenteschat/client/lib/permissions";
@@ -65,13 +65,15 @@ export function SkillsPage({
   agent?: string;
   teach?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const localLabel = i18n.language.toLowerCase().startsWith("zh") ? "本机技能" : "On this computer";
   const { org, me } = useOrg();
   const navigate = useNavigate();
   const toast = useToast();
   const admin = can(org, "manage_agents");
   const dir = useDirectory(org.id);
   const skills = useSkills(org.id);
+  const localSkills = useLocalSkills(org.id);
   const settings = useSkillSettings(org.id, admin);
   const action = useSkillAction(org.id);
   const look = useRightHandLook();
@@ -80,7 +82,7 @@ export function SkillsPage({
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
   const [teaching, setTeaching] = useState(teachAtStart);
-  const [installing, setInstalling] = useState<"github" | "zip" | null>(install ? "github" : null);
+  const [installing, setInstalling] = useState<"github" | "zip" | "local" | null>(install ? "github" : null);
   const [returned, setReturned] = useState(install);
   // Kept from the first render: the address loses `connected` once it is cleaned up below, before GitHub's
   // connections have loaded for its confirmation.
@@ -363,6 +365,11 @@ export function SkillsPage({
                     <MenuItem icon="upload" onSelect={() => setInstalling("zip")}>
                       {t("skills.page.fromZip")}
                     </MenuItem>
+                    {localSkills.data?.available && (
+                      <MenuItem icon="members" onSelect={() => setInstalling("local")}>
+                        {t("skills.tab.local", { defaultValue: localLabel })}
+                      </MenuItem>
+                    )}
                   </>
                 )}
               </Menu>
@@ -408,6 +415,15 @@ export function SkillsPage({
           <button type="button" className="ac-link" onClick={() => setInstalling("zip")}>
             {t("skills.page.fromZipLower")}
           </button>
+          {localSkills.data?.available && (
+            <>
+              {" "}
+              {t("skills.page.or")}{" "}
+              <button type="button" className="ac-link" onClick={() => setInstalling("local")}>
+                {t("skills.tab.local", { defaultValue: localLabel })}
+              </button>
+            </>
+          )}
           .
         </p>
       )}
@@ -426,6 +442,10 @@ export function SkillsPage({
         onFromZip={() => {
           setTeaching(false);
           setInstalling("zip");
+        }}
+        onFromLocal={() => {
+          setTeaching(false);
+          setInstalling("local");
         }}
       />
       <InstallSkillDialog

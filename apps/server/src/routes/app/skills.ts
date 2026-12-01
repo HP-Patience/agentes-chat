@@ -1,3 +1,7 @@
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, relative } from "node:path";
+import { isLoopback } from "@agenteschat/client/lib/server";
 import { connectorOAuthApps } from "@agenteschat/config";
 import { and, eq, schema } from "@agenteschat/db";
 import {
@@ -23,6 +27,7 @@ import {
   proposeSkillRewrite,
   publishAgentsChanged,
   reopenSkillUpdate,
+  requirePermission,
   restoreSkill,
   revertSkillChange,
   rewriteSkill,
@@ -46,8 +51,9 @@ import {
   updateSkill,
   updateSkillFromSource,
   ValidationError,
+  zip,
 } from "@agenteschat/engine";
-import { SKILL_ZIP_BASE64_CHARS } from "@agenteschat/tokens/skills";
+import { SKILL_ZIP_BASE64_CHARS, SKILL_ZIP_BYTES } from "@agenteschat/tokens/skills";
 import { createRoute, z } from "@hono/zod-openapi";
 import { apiError, errorResponse } from "../../http/errors";
 import { githubAppOf } from "../github-app";
@@ -268,6 +274,70 @@ const Personal = z.boolean().optional().openapi({
   description: "The person's own skill, which any member adds, instead of the team's (who manages agents).",
 });
 
+const LocalSkill = z
+  .object({
+    folder: z.string().openapi({ description: "The skill's folder under the local library." }),
+    name: z.string(),
+    description: z.string(),
+  })
+  .openapi("LocalSkill");
+
+type LocalSkillEntry = z.infer<typeof LocalSkill>;
+
+/** The desktop app's local skill library, readable only by a server on this computer (never by a deployment). */
+const localSkillsRoot = (config: AppDeps["config"]) => config.LOCAL_SKILLS_DIR ?? join(homedir(), ".agents", "skills");
+
+const localSkillsAvailable = (config: AppDeps["config"]) =>
+  isLoopback(new URL(config.PUBLIC_URL).origin) &&
+  (config.INSTALL_MODE === "desktop" || config.INSTALL_MODE === "native");
+
+/** Every direct child of the local library with a readable `SKILL.md`; symlinks and hidden folders stay out. */
+function listLocalSkills(config: AppDeps["config"]): { available: boolean; root: string; skills: LocalSkillEntry[] } {
+  const root = localSkillsRoot(config);
+  if (!localSkillsAvailable(config) || !existsSync(root)) return { available: false, root, skills: [] };
+  const skills: LocalSkillEntry[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
+    try {
+      const folder = join(root, entry.name);
+      const skillMd = join(folder, "SKILL.md");
+      if (!lstatSync(skillMd).isFile()) continue;
+      const parsed = parseSkillMarkdown(readFileSync(skillMd, "utf8"));
+      skills.push({ folder: entry.name, name: parsed.name, description: parsed.description });
+    } catch {
+      // A folder without a valid SKILL.md is not offered; importing it would fail with the same reason.
+    }
+  }
+  return { available: true, root, skills: skills.sort((a, b) => a.name.localeCompare(b.name)) };
+}
+
+/** One local skill as the same folder zip the existing installer reads, without following symlinks. */
+function localSkillZip(config: AppDeps["config"], entry: LocalSkillEntry) {
+  const root = join(localSkillsRoot(config), entry.folder);
+  const files: [string, Uint8Array][] = [];
+  let bytes = 0;
+  const walk = (dir: string) => {
+    for (const child of readdirSync(dir, { withFileTypes: true })) {
+      if (child.name.startsWith(".") || child.name === "__MACOSX" || child.name === "node_modules") continue;
+      const path = join(dir, child.name);
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        walk(path);
+        continue;
+      }
+      if (!stat.isFile()) continue;
+      bytes += stat.size;
+      if (bytes > SKILL_ZIP_BYTES) {
+        throw new ValidationError(`The skill folder is larger than ${SKILL_ZIP_BYTES / 1024 / 1024} MB`);
+      }
+      files.push([relative(root, path).replaceAll("\\", "/"), readFileSync(path)]);
+    }
+  };
+  walk(root);
+  return zip(files);
+}
+
 /** Reading a link downloads the repository's archive (up to 50 MB): to list its skills, install or update one. */
 const LINK_READS = { limit: 60, windowMs: 3600_000 };
 
@@ -362,6 +432,104 @@ export function skillRoutes(deps: AppDeps) {
 
   app.openapi(
     createRoute({
+      method: "get",
+      path: "/organizations/{orgId}/local-skills",
+      tags,
+      security,
+      summary: "The skills in this computer's personal skill library",
+      description:
+        "Desktop and native installs on this computer only: the direct skill folders under `LOCAL_SKILLS_DIR` (default `~/.agents/skills`) that have a readable SKILL.md. Nothing leaves the server until one is installed.",
+      request: { params: OrgParams },
+      responses: {
+        200: json(
+          z.object({
+            available: z.boolean(),
+            root: z.string(),
+            skills: z.array(LocalSkill),
+          }),
+        ),
+        ...errors,
+      },
+    }),
+    async (c) => {
+      const orgId = c.req.valid("param").orgId;
+      await requirePermission(db, c.get("user").id, orgId, "read");
+      return c.json(listLocalSkills(deps.config), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/organizations/{orgId}/local-skills/import",
+      tags,
+      security,
+      summary: "Install skills picked from this computer's personal skill library",
+      request: {
+        params: OrgParams,
+        body: body(
+          z.object({
+            folders: z.array(z.string().min(1)).min(1).max(100),
+            forAgentId: z.uuid().optional().openapi({
+              description: "The agent to turn the installed skills on for.",
+            }),
+            personal: Personal,
+          }),
+        ),
+      },
+      responses: {
+        201: json(
+          z.object({
+            skills: z.array(SkillDetail),
+            skipped: z.array(
+              z.object({
+                folder: z.string(),
+                name: z.string(),
+                message: z.string(),
+              }),
+            ),
+          }),
+        ),
+        ...errors,
+      },
+    }),
+    async (c) => {
+      const { orgId } = c.req.valid("param");
+      const input = c.req.valid("json");
+      const actor = c.get("user").id;
+      await requirePermission(db, actor, orgId, input.personal ? "read" : "manage_agents");
+      const available = listLocalSkills(deps.config);
+      if (!available.available) throw new NotFoundError("The local skill library is not available here");
+      const byFolder = new Map(available.skills.map((skill) => [skill.folder, skill]));
+      const installed: z.infer<typeof SkillDetail>[] = [];
+      const skipped: { folder: string; name: string; message: string }[] = [];
+      for (const folder of [...new Set(input.folders)]) {
+        const entry = byFolder.get(folder);
+        if (!entry) {
+          skipped.push({ folder, name: folder, message: "The skill folder is no longer available" });
+          continue;
+        }
+        try {
+          const result = await importSkillsZip(skills(), actor, orgId, localSkillZip(deps.config, entry), {
+            forAgentId: input.forAgentId,
+            personal: input.personal,
+          });
+          if ("choices" in result) throw new ValidationError("The skill folder holds more than one skill");
+          installed.push(result);
+        } catch (error) {
+          skipped.push({
+            folder,
+            name: entry.name,
+            message: error instanceof Error ? error.message : "The skill could not be installed",
+          });
+        }
+      }
+      return c.json({ skills: installed, skipped }, 201);
+    },
+  );
+
+  app.openapi(
+    createRoute({
       method: "post",
       path: "/organizations/{orgId}/skills",
       tags,
@@ -448,6 +616,9 @@ export function skillRoutes(deps: AppDeps) {
                 .max(SKILLS_PER_ARCHIVE)
                 .optional()
                 .openapi({ description: "The skills picked among the zip's `choices` (their `path`)." }),
+              forAgentId: z.uuid().optional().openapi({
+                description: "The agent to turn the installed skills on for.",
+              }),
               personal: Personal,
             }),
             z.object({
@@ -525,11 +696,15 @@ export function skillRoutes(deps: AppDeps) {
       }
       if (input.paths) {
         const installed = await importPickedZipSkills(skills(), actor, orgId, zip, input.paths, {
+          forAgentId: input.forAgentId,
           personal: input.personal,
         });
         return c.json({ skills: installed }, 201);
       }
-      const result = await importSkillsZip(skills(), actor, orgId, zip, { personal: input.personal });
+      const result = await importSkillsZip(skills(), actor, orgId, zip, {
+        forAgentId: input.forAgentId,
+        personal: input.personal,
+      });
       return "choices" in result ? c.json(result, 200) : c.json(result, 201);
     },
   );

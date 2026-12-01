@@ -165,6 +165,8 @@ import type {
   JoinClaim,
   JoinRequest,
   LearnedSkill,
+  LocalSkillInstallResult,
+  LocalSkills,
   LocalSpeech,
   Machine,
   MachineAccess,
@@ -1626,14 +1628,19 @@ export function createHttpApi(options: TransportOptions = {}): HttpApi {
             json: { fileId, paths, ...(forAgentId ? { forAgentId } : {}), ...(personal ? { personal } : {}) },
           })
         ).skills,
-      importPickedZip: async (orgId, zipBase64, paths, personal, upload) =>
+      importPickedZip: async (orgId, zipBase64, paths, forAgentId, personal, upload) =>
         (
           await request<{ skills: SkillDetail[] }>(`${org(orgId)}/skills/import`, {
-            json: { zipBase64, paths, ...(personal ? { personal } : {}) },
+            json: { zipBase64, paths, ...(forAgentId ? { forAgentId } : {}), ...(personal ? { personal } : {}) },
             signal: upload?.signal,
             onUploadProgress: upload?.onProgress,
           })
         ).skills,
+      localSkills: (orgId) => request<LocalSkills>(`${org(orgId)}/local-skills`),
+      importLocal: (orgId, folders, forAgentId, personal) =>
+        request<LocalSkillInstallResult>(`${org(orgId)}/local-skills/import`, {
+          json: { folders, ...(forAgentId ? { forAgentId } : {}), ...(personal ? { personal } : {}) },
+        }),
       update: (orgId, id, patch) =>
         request<SkillDetail>(`${org(orgId)}/skills/${enc(id)}`, { method: "PATCH", json: patch }),
       reimport: (orgId, id) => request<SkillDetail>(`${org(orgId)}/skills/${enc(id)}/reimport`, { json: {} }),

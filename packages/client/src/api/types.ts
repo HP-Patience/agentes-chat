@@ -5584,6 +5584,33 @@ export interface SkillChoice {
   sameName?: true;
 }
 
+/** A skill folder under this computer's personal skill library (`~/.agents/skills` by default). */
+export interface LocalSkill {
+  folder: string;
+  name: string;
+  description: string;
+}
+
+/** `GET …/local-skills`: the desktop's personal skill library, when this server runs on the same computer. */
+export interface LocalSkills {
+  available: boolean;
+  root: string;
+  skills: LocalSkill[];
+}
+
+/** One folder that could not be installed, with the server's reason. */
+export interface LocalSkillSkipped {
+  folder: string;
+  name: string;
+  message: string;
+}
+
+/** `POST …/local-skills/import`: what installed, and the folders that could not. */
+export interface LocalSkillInstallResult {
+  skills: SkillDetail[];
+  skipped: LocalSkillSkipped[];
+}
+
 /** A skill a GitHub link holds that can't be installed: its folder and the server's refusal. */
 export interface SkillSkipped {
   path: string;

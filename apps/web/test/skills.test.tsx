@@ -743,6 +743,27 @@ describe("installing a skill from a link or a .zip", () => {
     expect(one().querySelector("h1")?.textContent).toBe("review");
   });
 
+  test("On this computer: picks from ~/.agents/skills and installs on for the selected agent", async () => {
+    const state = seedState();
+    const api = createFakeApi(state);
+    await renderApp(`/org/${ORG_ID}/skills?for=${ATLAS_ID}`, { api });
+    await settle(8);
+
+    await click(screen().getByRole("button", { name: "Ensinar algo novo" }));
+    const teach = screen().getByRole("dialog", { name: "Ensinar algo novo" });
+    await click(within(teach).getByRole("button", { name: "On this computer" }));
+    const dialog = screen().getByRole("dialog", { name: "On this computer" });
+    await settle(4);
+
+    expect(dialog.textContent).toContain("C:\\Users\\celwyn\\.agents\\skills");
+    await click(within(dialog).getByRole("checkbox", { name: /^deploy/ }));
+    await click(within(dialog).getByRole("button", { name: "Instalar" }));
+    await settle(8);
+
+    expect(calls(state, "skills.importLocal")).toEqual([[["deploy"], ATLAS_ID]]);
+    expect(one().querySelector("h1")?.textContent).toBe("deploy");
+  });
+
   test("a repository holding several skills lists them to pick; GitHub's refusals in words; they join its line", async () => {
     const { state } = await page();
     await click(footer("Trazer de um link do GitHub"));

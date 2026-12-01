@@ -373,8 +373,8 @@ export function createFakeSkills(
       }
       return installed;
     },
-    importPickedZip: async (orgId, zipBase64, paths, personal, upload) => {
-      log("skills.importPickedZip", orgId, paths, ...(personal ? [personal] : []));
+    importPickedZip: async (orgId, zipBase64, paths, forAgentId, personal, upload) => {
+      log("skills.importPickedZip", orgId, paths, ...(forAgentId ? [forAgentId] : []), ...(personal ? [personal] : []));
       upload?.onProgress?.(1);
       if (!atob(zipBase64).includes(SEVERAL_SKILLS)) throw new MockNotFoundError("Skill não encontrada.");
       const installed: SkillDetail[] = [];
@@ -395,6 +395,39 @@ export function createFakeSkills(
         );
       }
       return installed;
+    },
+    localSkills: async (orgId) => {
+      log("skills.localSkills", orgId);
+      return {
+        available: true,
+        root: "C:\\Users\\celwyn\\.agents\\skills",
+        skills: CHOICES.map((choice) => ({
+          folder: choice.name,
+          name: choice.name,
+          description: choice.description,
+        })),
+      };
+    },
+    importLocal: async (orgId, folders, forAgentId, personal) => {
+      log("skills.importLocal", orgId, folders, ...(forAgentId ? [forAgentId] : []), ...(personal ? [personal] : []));
+      const installed: SkillDetail[] = [];
+      for (const folder of folders) {
+        const choice = CHOICES.find((c) => c.name === folder);
+        if (!choice) throw new MockNotFoundError("Skill não encontrada.");
+        installed.push(
+          await make(orgId, {
+            ...(await ownerOf(personal)),
+            name: choice.name,
+            description: choice.description,
+            body: `# ${choice.name}`,
+            source: "upload",
+            sourceUrl: null,
+            defaultForNewAgents: false,
+            files: [{ path: "SKILL.md", size: 10, mime: "text/markdown", status: "stored" }],
+          }),
+        );
+      }
+      return { skills: installed, skipped: [] };
     },
     update: async (orgId, id, patch) => {
       log("skills.update", orgId, id, patch);

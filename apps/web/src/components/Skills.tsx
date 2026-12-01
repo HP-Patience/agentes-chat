@@ -1,5 +1,12 @@
-import type { Skill, SkillChoice, SkillDetail, SkillSkipped, SkillVia } from "@agenteschat/client";
-import { useCatalog, useConnections, useGitHubRepos, useSkillAction } from "@agenteschat/client";
+import type {
+  LocalSkillInstallResult,
+  Skill,
+  SkillChoice,
+  SkillDetail,
+  SkillSkipped,
+  SkillVia,
+} from "@agenteschat/client";
+import { useCatalog, useConnections, useGitHubRepos, useLocalSkills, useSkillAction } from "@agenteschat/client";
 import { fromConnection } from "@agenteschat/client/lib/connected";
 import { errorText } from "@agenteschat/client/lib/errors";
 import {
@@ -176,7 +183,7 @@ export function SkillPicker({
   );
 }
 
-type InstallTab = "github" | "zip" | "write";
+type InstallTab = "github" | "zip" | "local" | "write";
 
 /**
  * Where connecting GitHub from Instalar skill comes back to: Skills, with the link to read again. A link too long
@@ -224,9 +231,10 @@ export function InstallSkillDialog({
   forAgentId?: string;
   scope?: SkillScope;
   /** One way in alone, without the tabs: a GitHub link or a .zip (the Skills page's own links). */
-  only?: "github" | "zip";
+  only?: "github" | "zip" | "local";
 }) {
   const { t, i18n } = useTranslation();
+  const localText = (en: string, zh: string) => (i18n.language.toLowerCase().startsWith("zh") ? zh : en);
   const { org } = useOrg();
   const admin = can(org, "manage_agents");
   const [scope, setScope] = useState<SkillScope>(startScope ?? "team");
@@ -235,6 +243,7 @@ export function InstallSkillDialog({
   const toast = useToast();
   const action = useSkillAction(org.id, { silent: true });
   const repos = useGitHubRepos(org.id, open);
+  const local = useLocalSkills(org.id, open);
   const catalog = useCatalog();
   const connections = useConnections(org.id, open && connected);
   const dir = useDirectory(org.id);
@@ -271,6 +280,8 @@ export function InstallSkillDialog({
   const [choices, setChoices] = useState<SkillChoice[] | null>(null);
   const [skipped, setSkipped] = useState<SkillSkipped[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [localPicked, setLocalPicked] = useState<Set<string>>(new Set());
+  const [localQuery, setLocalQuery] = useState("");
   const [via, setVia] = useState<SkillVia | null>(null);
   /** The .zip whose skills are listed to pick (sent again with the picks); null: the list, if any, is a link's. */
   const [zipSent, setZipSent] = useState<string | null>(null);
@@ -335,6 +346,8 @@ export function InstallSkillDialog({
   const read = (link: string, list = false) => {
     setError(null);
     setHidden(null);
+    setLocalPicked(new Set());
+    setLocalQuery("");
     const forAgent = sendFor(link);
     action.mutate(
       {
@@ -443,6 +456,7 @@ export function InstallSkillDialog({
           type: "importPickedZip",
           zipBase64: zipSent,
           paths: choices.map((c) => c.path).filter((p) => picked.has(p)),
+          forAgentId: turnOn ? forAgentId : undefined,
           ...mine,
           upload: { signal: stopper.signal, onProgress: setSending },
         },
@@ -469,7 +483,11 @@ export function InstallSkillDialog({
       }
       if (stopper.signal.aborted) return setSending(null);
       action.mutate(
-        { type: "import", input: { zipBase64, ...mine }, upload: { signal: stopper.signal, onProgress: setSending } },
+        {
+          type: "import",
+          input: { zipBase64, ...(turnOn && forAgentId ? { forAgentId } : {}), ...mine },
+          upload: { signal: stopper.signal, onProgress: setSending },
+        },
         {
           // A .zip of several skills lists them to pick, as a link does; it is sent again with the picks.
           onSuccess: (result) => {
@@ -485,6 +503,38 @@ export function InstallSkillDialog({
             if (!stopper.signal.aborted) setError(errorText(t, e, i18n.language, { maxMb: SKILL_ZIP_MB }));
           },
           onSettled: () => setSending(null),
+        },
+      );
+    } else if (tab === "local") {
+      if (localPicked.size === 0)
+        return setError(
+          t("skills.localPickMissing", {
+            defaultValue: localText("Choose at least one skill.", "请选择至少一个技能。"),
+          }),
+        );
+      action.mutate(
+        {
+          type: "importLocal",
+          folders: [...localPicked],
+          forAgentId: turnOn ? forAgentId : undefined,
+          ...mine,
+        },
+        {
+          onSuccess: (result) => {
+            const installed = result as LocalSkillInstallResult;
+            const first = installed.skills[0];
+            if (first && installed.skills.length === 1 && installed.skipped.length === 0) return done(first);
+            if (installed.skills.length > 0) {
+              toast.show(t("skills.installedMany", { count: installed.skills.length }));
+            }
+            if (installed.skipped.length > 0) {
+              setError(installed.skipped.map((skill) => `${skill.name}: ${skill.message}`).join("\n"));
+              return;
+            }
+            onOpenChange(false);
+            if (first && installed.skills.length === 1) onInstalled(first.id);
+          },
+          onError,
         },
       );
     } else {
@@ -549,12 +599,26 @@ export function InstallSkillDialog({
   );
   const mayConnect = can(org, "manage_connectors") && Boolean(github);
   const said = hidden ? hiddenRepoText(t, hidden, mayConnect) : null;
+  const localSkills = local.data?.skills ?? [];
+  const localShown = localQuery.trim()
+    ? localSkills.filter((skill) =>
+        fold(`${skill.folder} ${skill.name} ${skill.description}`).includes(fold(localQuery.trim())),
+      )
+    : localSkills;
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
       // Opened for one way in, it is named by the way shown: a .zip too big moves it to a GitHub link.
-      title={!only ? t("skills.install") : tab === "zip" ? t("skills.page.fromZip") : t("skills.page.fromLink")}
+      title={
+        !only
+          ? t("skills.install")
+          : tab === "zip"
+            ? t("skills.page.fromZip")
+            : tab === "local"
+              ? t("skills.tab.local", { defaultValue: localText("On this computer", "本机技能") })
+              : t("skills.page.fromLink")
+      }
       closeLabel={t("common.close")}
       unsaved={unsaved}
       className={only ? "sk-install-one" : undefined}
@@ -592,6 +656,14 @@ export function InstallSkillDialog({
                 items={[
                   { value: "github", label: t("skills.tab.github") },
                   { value: "zip", label: t("skills.tab.zip") },
+                  ...(local.data?.available
+                    ? [
+                        {
+                          value: "local" as const,
+                          label: t("skills.tab.local", { defaultValue: localText("On this computer", "本机技能") }),
+                        },
+                      ]
+                    : []),
                   { value: "write", label: t("skills.tab.write") },
                 ]}
               >
@@ -704,6 +776,86 @@ export function InstallSkillDialog({
                       />
                       <span className="scope-row__text">
                         {t("skills.forAgent", { agent: forName, count: Math.max(picked.size, 1) })}
+                      </span>
+                    </label>
+                  )}
+                </TabPanel>
+                <TabPanel value="local">
+                  <span className="ac-hintline small muted">
+                    {t("skills.localHelp", {
+                      defaultValue: localText(
+                        "Choose skills from this computer's library.",
+                        "从本机技能库选择要安装的技能。",
+                      ),
+                      root: local.data?.root ?? "",
+                    })}
+                  </span>
+                  {local.data?.root && (
+                    <p className="small muted">
+                      <code>{local.data.root}</code>
+                    </p>
+                  )}
+                  <SearchField
+                    aria-label={t("skills.localSearch", {
+                      defaultValue: localText("Search this computer", "搜索本机技能"),
+                    })}
+                    placeholder={t("skills.localSearch", {
+                      defaultValue: localText("Search this computer", "搜索本机技能"),
+                    })}
+                    value={localQuery}
+                    onChange={(e) => setLocalQuery(e.target.value)}
+                    onClear={() => setLocalQuery("")}
+                    clearLabel={t("filters.clearSearch")}
+                  />
+                  {local.isLoading ? (
+                    <LoadingLine width={220} />
+                  ) : localShown.length > 0 ? (
+                    <fieldset className="skill-picks">
+                      <legend className="small muted">
+                        {t("skills.localCount", {
+                          count: localShown.length,
+                          defaultValue: localText("Select any number of skills.", "可多选。"),
+                        })}
+                      </legend>
+                      {localShown.map((skill) => (
+                        <label key={skill.folder} htmlFor={`local-skill-${skill.folder}`} className="scope-row">
+                          <Checkbox
+                            id={`local-skill-${skill.folder}`}
+                            checked={localPicked.has(skill.folder)}
+                            onCheckedChange={(on) => {
+                              const next = new Set(localPicked);
+                              if (on) next.add(skill.folder);
+                              else next.delete(skill.folder);
+                              setLocalPicked(next);
+                            }}
+                          />
+                          <span className="scope-row__text">
+                            <span className="skill-pick__name">{skill.name}</span>
+                            <span className="small muted skill-pick__about">{skill.description}</span>
+                            <span className="small muted skill-pick__about">{skill.folder}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </fieldset>
+                  ) : (
+                    <p className="ac-dialog__empty">
+                      {t("skills.localEmpty", {
+                        defaultValue: localText(
+                          "No folder with a SKILL.md was found.",
+                          "没有找到带 SKILL.md 的技能文件夹。",
+                        ),
+                      })}
+                    </p>
+                  )}
+                  {forName && (
+                    <label htmlFor="skill-local-for-agent" className="scope-row">
+                      <Checkbox
+                        id="skill-local-for-agent"
+                        checked={turnOn}
+                        onCheckedChange={(on) => setTurnOn(on === true)}
+                      />
+                      <span className="scope-row__text">
+                        {t("skills.forAgent", { agent: forName, count: Math.max(localPicked.size, 1) })}
                       </span>
                     </label>
                   )}

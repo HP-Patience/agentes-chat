@@ -46,6 +46,7 @@ export function TeachSkillDialog({
   onSaved,
   onFromLink,
   onFromZip,
+  onFromLocal,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -58,8 +59,10 @@ export function TeachSkillDialog({
   onSaved: (id: string) => void;
   onFromLink?: () => void;
   onFromZip?: () => void;
+  onFromLocal?: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const localLabel = i18n.language.toLowerCase().startsWith("zh") ? "本机技能" : "On this computer";
   const { org } = useOrg();
   const dir = useDirectory(org.id);
   const toast = useToast();
@@ -325,7 +328,7 @@ export function TeachSkillDialog({
       </Locked>
       <DialogFooter
         note={
-          !draft && (onFromLink || onFromZip) ? (
+          !draft && (onFromLink || onFromZip || onFromLocal) ? (
             // The icon and the question as one line; the ways in after it, out of that line.
             <span className="sk-teach__other">
               <span className="ac-iconline">
@@ -341,6 +344,12 @@ export function TeachSkillDialog({
               {onFromZip && (
                 <button type="button" className="ac-link" onClick={onFromZip}>
                   {t("skills.teach.zip")}
+                </button>
+              )}
+              {onFromLocal && (onFromLink || onFromZip) && <span aria-hidden="true">·</span>}
+              {onFromLocal && (
+                <button type="button" className="ac-link" onClick={onFromLocal}>
+                  {t("skills.tab.local", { defaultValue: localLabel })}
                 </button>
               )}
             </span>

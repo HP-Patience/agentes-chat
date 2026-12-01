@@ -1,4 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { zip } from "@agenteschat/engine";
 import { browser, createTestServer, joinByInvitation, ORIGIN, seedOrg, signUp, type TestServer } from "./harness";
 
@@ -9,6 +12,43 @@ afterEach(async () => {
 });
 
 const skill = (name: string) => `---\nname: ${name}\ndescription: Use for ${name}.\n---\n# ${name}`;
+
+test("the desktop imports chosen folders from ~/.agents/skills and turns them on for the selected agent", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentes-local-skills-"));
+  mkdirSync(join(root, "caveman", "references"), { recursive: true });
+  writeFileSync(join(root, "caveman", "SKILL.md"), skill("caveman"));
+  writeFileSync(join(root, "caveman", "references", "voice.md"), "Short sentences.");
+  mkdirSync(join(root, "without-skill-md"));
+
+  t = await createTestServer({ env: { INSTALL_MODE: "desktop", LOCAL_SKILLS_DIR: root } });
+  const b = browser(t);
+  await signUp(b, "owner@example.com");
+  const { orgId, agentId } = await seedOrg(b);
+  const base = `/api/app/organizations/${orgId}`;
+
+  const listed = await b(`${base}/local-skills`);
+  expect(listed.status).toBe(200);
+  expect(await listed.json()).toEqual({
+    available: true,
+    root,
+    skills: [{ folder: "caveman", name: "caveman", description: "Use for caveman." }],
+  });
+
+  const installed = await b(`${base}/local-skills/import`, {
+    json: { folders: ["caveman", "missing"], forAgentId: agentId },
+  });
+  expect(installed.status).toBe(201);
+  expect(await installed.json()).toMatchObject({
+    skills: [{ name: "caveman", source: "upload", files: [{ path: "references/voice.md" }] }],
+    skipped: [{ folder: "missing", name: "missing" }],
+  });
+  const its = (await (await b(`${base}/agents/${agentId}/skills`)).json()) as {
+    skills: { name: string; enabled: boolean }[];
+  };
+  expect(its.skills.map((s) => [s.name, s.enabled])).toEqual([["caveman", true]]);
+
+  rmSync(root, { recursive: true, force: true });
+});
 
 /**
  * Fake GitHub: acme/skills' archive (two skills, deflated as codeload sends them) through codeload's redirect.
