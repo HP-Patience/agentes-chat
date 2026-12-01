@@ -1039,6 +1039,8 @@ export type EndpointCheckResult = "ok" | "no_tools" | "failed";
 export interface EndpointModel {
   id: string;
   label?: string;
+  /** Whether the model reads pictures in user messages. Absent: decided by its name. */
+  images?: boolean;
   /** Absent: unpriced (its calls cost 0, so no budget limits them). */
   prices?: EndpointPrices;
   check?: EndpointCheckResult;

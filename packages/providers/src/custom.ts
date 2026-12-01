@@ -179,11 +179,15 @@ export function endpointHeaders(baseURL: string, session: string, version = "dev
 }
 
 /**
- * Models whose endpoint APIs this app knows take images: Claude, GPT 5/6, Gemini, vision/VL models and DeepSeek Flash.
- * The endpoint still decides, and a refusal comes back as its own error instead of the image being silently discarded.
+ * Whether the endpoint's model reads pictures: the admin's choice for it when the endpoint carries one, else the model
+ * names this app recognizes (Claude, GPT 5/6, Gemini, vision/VL models and DeepSeek Flash). The endpoint still decides,
+ * and a refusal comes back as its own error instead of the image being silently discarded.
  */
-const readsImages = (model: string) =>
-  /claude|gpt-(?:4o|[5-9])|gemini|(?:^|[-_/])vl(?:[-_/]|$)|deepseek.*flash/i.test(model);
+export function readsImages(model: string, endpoint?: Endpoint): boolean {
+  const chosen = endpoint?.models?.find((m) => m.id === model)?.images;
+  if (chosen !== undefined) return chosen;
+  return /claude|gpt-(?:4o|[5-9])|gemini|(?:^|[-_/])vl(?:[-_/]|$)|deepseek.*flash/i.test(model);
+}
 
 /**
  * The adapter for every workspace endpoint, registered once as `custom`: each call names its endpoint
@@ -210,12 +214,12 @@ export function createCustomProvider(
           ? createAnthropicProvider({
               id: "custom",
               baseURL: endpoint.baseURL,
-              compat: { toolChoiceAny: false, images: readsImages(parsed.model) },
+              compat: { toolChoiceAny: false, images: readsImages(parsed.model, endpoint) },
               fetch: http,
               maxRetries: options.maxRetries,
             })
           : createOpenRouterProvider({
-              compatible: { id: "custom", baseURL: endpoint.baseURL, images: readsImages(parsed.model) },
+              compatible: { id: "custom", baseURL: endpoint.baseURL, images: readsImages(parsed.model, endpoint) },
               fetch: http,
               maxRetries: options.maxRetries,
             });

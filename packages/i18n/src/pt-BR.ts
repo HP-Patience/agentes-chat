@@ -11222,6 +11222,7 @@ export const ptBR = {
     fetch: "Buscar modelos",
     listFailed: "O servidor não listou modelos ({{error}}). Digite o id de cada modelo abaixo.",
     choose: "Escolha os modelos que os agentes podem usar",
+    images: "Lê imagens",
     search: "Buscar modelo",
     noMatch: "Nenhum modelo com “{{query}}”.",
     addModel: "Adicionar um modelo",

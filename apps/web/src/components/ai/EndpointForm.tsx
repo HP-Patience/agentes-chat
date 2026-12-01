@@ -4,6 +4,7 @@ import {
   CHECK_VIEW,
   CUSTOM_PROVIDER,
   checksInOrder,
+  defaultReadsImages,
   draftOfEndpoint,
   ENDPOINT_SEARCH_FROM,
   ENDPOINT_STYLES,
@@ -324,23 +325,33 @@ export function EndpointForm({
                       }}
                     />
                     {m.on && (
-                      <span className="endpoint-model__prices">
-                        <Input
-                          aria-label={t("endpoint.priceIn", { model: m.id })}
-                          placeholder={t("endpoint.priceInShort")}
-                          inputMode="decimal"
-                          value={m.input}
-                          invalid={problem !== null}
-                          onChange={(e) => setModel(m.id, { input: e.target.value })}
-                        />
-                        <Input
-                          aria-label={t("endpoint.priceOut", { model: m.id })}
-                          placeholder={t("endpoint.priceOutShort")}
-                          inputMode="decimal"
-                          value={m.output}
-                          invalid={problem !== null}
-                          onChange={(e) => setModel(m.id, { output: e.target.value })}
-                        />
+                      <span className="endpoint-model__options">
+                        <span className="endpoint-model__images">
+                          <Checkbox
+                            id={`${ids}-img-${m.id}`}
+                            checked={m.images ?? defaultReadsImages(m.id)}
+                            onCheckedChange={(images) => setModel(m.id, { images })}
+                          />
+                          <label htmlFor={`${ids}-img-${m.id}`}>{t("endpoint.images")}</label>
+                        </span>
+                        <span className="endpoint-model__prices">
+                          <Input
+                            aria-label={t("endpoint.priceIn", { model: m.id })}
+                            placeholder={t("endpoint.priceInShort")}
+                            inputMode="decimal"
+                            value={m.input}
+                            invalid={problem !== null}
+                            onChange={(e) => setModel(m.id, { input: e.target.value })}
+                          />
+                          <Input
+                            aria-label={t("endpoint.priceOut", { model: m.id })}
+                            placeholder={t("endpoint.priceOutShort")}
+                            inputMode="decimal"
+                            value={m.output}
+                            invalid={problem !== null}
+                            onChange={(e) => setModel(m.id, { output: e.target.value })}
+                          />
+                        </span>
                       </span>
                     )}
                     {problem && (

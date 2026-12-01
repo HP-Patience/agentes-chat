@@ -447,10 +447,16 @@ describe("calls", () => {
         ],
       },
     ];
-    const send = async (model: string) => {
+    const send = async (
+      model: string,
+      endpoint: { style: "openai"; baseURL: string; models?: { id: string; images?: boolean }[] } = {
+        style: "openai",
+        baseURL: "https://gw.example/v1",
+      },
+    ) => {
       const result = await createCustomProvider({ fetch: fetcher, maxRetries: 0 }).stream(
         { model: customModelId(CRED, model), system: "s", messages, maxTokens: 100 },
-        { apiKey: "k-123456789", endpoint: { style: "openai", baseURL: "https://gw.example/v1" }, onDelta() {} },
+        { apiKey: "k-123456789", endpoint, onDelta() {} },
       );
       return { body: JSON.stringify(requests.at(-1)?.body.messages), leftOut: result.imagesLeftOut };
     };
@@ -462,6 +468,21 @@ describe("calls", () => {
     expect(textOnly.body).not.toContain('"type":"image_url"');
     expect(textOnly.body).toContain("The picture is not shown to you");
     expect(textOnly.leftOut).toBe(true);
+    // The admin's per-model choice wins over the name, in both directions.
+    const forced = await send("gateway-own-model", {
+      style: "openai",
+      baseURL: "https://gw.example/v1",
+      models: [{ id: "gateway-own-model", images: true }],
+    });
+    expect(forced.body).toContain('"type":"image_url"');
+    expect(forced.leftOut).toBeUndefined();
+    const refused = await send("gpt-6.2-sol", {
+      style: "openai",
+      baseURL: "https://gw.example/v1",
+      models: [{ id: "gpt-6.2-sol", images: false }],
+    });
+    expect(refused.body).not.toContain('"type":"image_url"');
+    expect(refused.leftOut).toBe(true);
   });
 
   test("tool calls without an index, or with object arguments, stay apart and readable", async () => {

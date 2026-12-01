@@ -379,6 +379,10 @@ export const EndpointModel = z
   .object({
     id: z.string().min(1).max(200).openapi({ description: "The id the endpoint takes." }),
     label: z.string().max(120).optional(),
+    images: z
+      .boolean()
+      .optional()
+      .openapi({ description: "Whether the model reads pictures in user messages. Absent: decided by its name." }),
     prices: EndpointPrices.optional().openapi({
       description: "Absent: unpriced. Its calls are recorded with their tokens and cost 0, so no budget limits them.",
     }),

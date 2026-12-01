@@ -256,6 +256,11 @@ export interface StreamOptions {
 export interface Endpoint {
   style: "openai" | "anthropic";
   baseURL: string;
+  /**
+   * The models the endpoint serves, when the caller knows them. A model's `images` says whether it reads pictures in
+   * user messages; absent, the adapter falls back to the model's name.
+   */
+  models?: { id: string; images?: boolean }[];
 }
 
 export interface ModelProvider {

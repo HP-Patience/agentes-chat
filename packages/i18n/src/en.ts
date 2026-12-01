@@ -11259,6 +11259,7 @@ export const en = {
     fetch: "Fetch models",
     listFailed: "The server listed no models ({{error}}). Type each model's id below.",
     choose: "Choose the models agents may use",
+    images: "Reads images",
     /** Over a long list of an endpoint's models. */
     search: "Search models",
     noMatch: "No model has “{{query}}”.",

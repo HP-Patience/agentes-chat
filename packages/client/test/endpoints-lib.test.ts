@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Credential, Model } from "../src/api/types";
 import {
   checksInOrder,
+  defaultReadsImages,
   draftOfEndpoint,
   emptyEndpointDraft,
   endpointAddressLooksValid,
@@ -84,6 +85,27 @@ describe("the endpoint form", () => {
     expect(endpointModelsOf(d)).toEqual([{ id: "a", prices: { input: 1, output: 2 } }, { id: "b" }]);
     expect(endpointModelsOf({ models: [{ id: "a", on: true, input: "1", output: "" }] })).toBeNull();
     expect(endpointModelsOf({ models: [] })).toBeNull();
+  });
+
+  test("a model's image reading is kept as chosen, and its name gives the default", () => {
+    expect(defaultReadsImages("gpt-6.2-sol")).toBe(true);
+    expect(defaultReadsImages("qwen2.5-vl")).toBe(true);
+    expect(defaultReadsImages("gateway-own-model")).toBe(false);
+    const d = {
+      models: [
+        { id: "a", on: true, images: true, input: "", output: "" },
+        { id: "b", on: true, images: false, input: "", output: "" },
+        { id: "c", on: true, input: "", output: "" },
+      ],
+    };
+    expect(endpointModelsOf(d)).toEqual([{ id: "a", images: true }, { id: "b", images: false }, { id: "c" }]);
+    expect(
+      draftOfEndpoint("GW", {
+        style: "openai",
+        baseURL: "https://gw.example/v1",
+        models: [{ id: "a", images: true }],
+      }).models,
+    ).toEqual([{ id: "a", on: true, images: true, input: "", output: "" }]);
   });
 
   test("an address worth sending; a saved endpoint back in the form; results in the form's order", () => {

@@ -375,7 +375,16 @@ export function createModelGateway(deps: ModelGatewayDeps) {
           organization: c.options?.organization,
           project: c.options?.project,
           ...(c.options?.endpoint
-            ? { endpoint: { style: c.options.endpoint.style, baseURL: c.options.endpoint.baseURL } }
+            ? {
+                endpoint: {
+                  style: c.options.endpoint.style,
+                  baseURL: c.options.endpoint.baseURL,
+                  models: c.options.endpoint.models.map(({ id, images }) => ({
+                    id,
+                    ...(images !== undefined ? { images } : {}),
+                  })),
+                },
+              }
             : {}),
           credentialId,
         }

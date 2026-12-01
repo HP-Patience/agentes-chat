@@ -12,6 +12,8 @@ export const ENDPOINT_STYLES: readonly EndpointStyle[] = ["openai", "anthropic"]
 export interface EndpointModelDraft {
   id: string;
   on: boolean;
+  /** Kept when the admin chose it; absent: the model's name decides (`defaultReadsImages`). */
+  images?: boolean;
   input: string;
   output: string;
 }
@@ -38,6 +40,10 @@ export const endpointBaseExample = (style: EndpointStyle) =>
 
 const MODEL_ID = /^[\w.:/@+-]{1,200}$/;
 export const MAX_ENDPOINT_MODELS = 100;
+
+/** Whether a model's name marks it as reading pictures, as the server falls back to when no choice is saved. */
+export const defaultReadsImages = (id: string) =>
+  /claude|gpt-(?:4o|[5-9])|gemini|(?:^|[-_/])vl(?:[-_/]|$)|deepseek.*flash/i.test(id);
 
 /** The models an endpoint listed, merged in: the ones already there keep their choice and prices, new ones start off. */
 export function withListedModels(draft: EndpointDraft, listed: readonly { id: string }[]): EndpointDraft {
@@ -83,7 +89,11 @@ export function endpointModelsOf(draft: Pick<EndpointDraft, "models">): Endpoint
   return on.map((m) => {
     const input = parsePrice(m.input);
     const output = parsePrice(m.output);
-    return { id: m.id, ...(input != null && output != null ? { prices: { input, output } } : {}) };
+    return {
+      id: m.id,
+      ...(m.images !== undefined ? { images: m.images } : {}),
+      ...(input != null && output != null ? { prices: { input, output } } : {}),
+    };
   });
 }
 
@@ -114,6 +124,7 @@ export function draftOfEndpoint(
     models: endpoint.models.map((m) => ({
       id: m.id,
       on: true,
+      ...(m.images !== undefined ? { images: m.images } : {}),
       input: m.prices ? String(m.prices.input) : "",
       output: m.prices ? String(m.prices.output) : "",
     })),
