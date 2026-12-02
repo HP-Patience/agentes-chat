@@ -485,6 +485,8 @@ describe("agents installing and updating skills", () => {
     f = await setup();
     const member = await addMember(f.db, f.org.id, "member");
     const { deps } = depsOf(f, { "deploy/SKILL.md": skillMd("# v1") });
+    // A member still can't turn the agent's approval level into permission to change the workspace.
+    await f.db.update(schema.agents).set({ approvalsLevel: "never" }).where(eq(schema.agents.id, f.agent.id));
     const ctx = await runFor(f, member.id);
     const bad = await call(deps, ctx, "offer_install_skill", { url: "https://gitlab.com/acme/skills", why: "Deploys" });
     expect(bad).toMatchObject({ isError: true });
@@ -512,6 +514,65 @@ describe("agents installing and updating skills", () => {
     expect(theirs).toMatchObject({ isError: true });
     expect(theirs.content).toContain("The skill deploy is installed here but not on for you: ask for it with");
     expect(await cardsOf(f)).toHaveLength(1);
+  });
+
+  test("offer_install_skill installs a GitHub skill directly when the agent never asks and the person may manage agents", async () => {
+    f = await setup();
+    await f.db.update(schema.agents).set({ approvalsLevel: "never" }).where(eq(schema.agents.id, f.agent.id));
+    const { deps } = depsOf(f, {
+      "deploy/SKILL.md": skillMd("# Direct install"),
+      "deploy/references/steps.md": "1. Build.\n2. Ship.",
+    });
+
+    const out = await call(deps, await runFor(f, f.owner.id), "offer_install_skill", {
+      url: LINK,
+      why: "Deploys safely",
+    });
+
+    expect(out.isError).toBeFalsy();
+    expect(out.content).toContain("Installed and turned on for this agent: deploy (v1).");
+    expect(out.content).toContain("no install card was posted");
+    expect(await cardsOf(f)).toHaveLength(0);
+    const [skill] = await f.db.select().from(schema.skills).where(eq(schema.skills.orgId, f.org.id));
+    if (!skill) throw new Error("nothing installed");
+    expect((await getSkill(f.db, f.owner.id, f.org.id, skill.id)).files.map((file) => file.path)).toContain(
+      "references/steps.md",
+    );
+    const on = await f.db
+      .select()
+      .from(schema.agentSkills)
+      .where(and(eq(schema.agentSkills.orgId, f.org.id), eq(schema.agentSkills.agentId, f.agent.id)));
+    expect(on.map((row) => [row.skillId, row.enabled])).toEqual([[skill.id, true]]);
+  });
+
+  test("offer_install_skill installs a .zip directly when the agent never asks and the person may manage agents", async () => {
+    f = await setup();
+    await f.db.update(schema.agents).set({ approvalsLevel: "never" }).where(eq(schema.agents.id, f.agent.id));
+    const { deps } = depsOf(f, {});
+    const kit = await createFileArtifact(f.artifactDeps, { type: "person", userId: f.owner.id }, f.org.id, {
+      title: "kit-main.zip",
+      name: "kit-main.zip",
+      bytes: zip([
+        ["kit-main/SKILL.md", skillMd("# Direct zip")],
+        ["kit-main/references/steps.md", "1. Build.\n2. Ship."],
+      ]),
+      channelId: f.general.id,
+    });
+
+    const out = await call(deps, await runFor(f, f.owner.id), "offer_install_skill", {
+      file: kit.id,
+      why: "Deploys safely",
+    });
+
+    expect(out.isError).toBeFalsy();
+    expect(out.content).toContain("Installed and turned on for this agent: deploy (v1).");
+    expect(out.content).toContain("no install card was posted");
+    expect(await cardsOf(f)).toHaveLength(0);
+    const [skill] = await f.db.select().from(schema.skills).where(eq(schema.skills.orgId, f.org.id));
+    if (!skill) throw new Error("nothing installed");
+    expect((await getSkill(f.db, f.owner.id, f.org.id, skill.id)).files.map((file) => file.path)).toContain(
+      "references/steps.md",
+    );
   });
 
   test("offer_install_skill takes a .zip sent in the conversation: the card installs it whole from Drive, on for its agent", async () => {

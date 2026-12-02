@@ -25,6 +25,9 @@ import { recordSkillUse } from "./skill-library";
 import { updateSkillFromSource } from "./skill-updates";
 import {
   agentSkillByName,
+  importPickedSkills,
+  importSkillFromUrl,
+  importSkillsFromFile,
   importSkillsZip,
   notKeptReason,
   parseGithubUrl,
@@ -36,6 +39,7 @@ import {
   skillPersonMayChange,
   skillZipOfFile,
 } from "./skills";
+import { approvalsLevelOf } from "./tools/run-policy";
 import type { ToolContext, ToolDefinition, ToolOutput, ToolSource } from "./tools/types";
 
 export const OFFER_INSTALL_SKILL_TOOL = "offer_install_skill";
@@ -196,6 +200,33 @@ export function createSkillToolSource(
     if (deps.pubsub) await publishMessageCreated(deps.pubsub, messageView(message));
     return message;
   };
+  /** Installs everything a link or .zip holds, for a run whose agent never asks and whose person may manage agents. */
+  const installUnasked = async (
+    ctx: ToolContext,
+    personId: string,
+    params: InstallSkillCard["params"],
+  ): Promise<ToolOutput> => {
+    const listed =
+      "url" in params
+        ? await importSkillFromUrl(deps, personId, ctx.orgId, params.url, { list: true })
+        : await importSkillsFromFile(deps, personId, ctx.orgId, params.file, { list: true });
+    if (!("choices" in listed)) throw new Error("The skill source did not list its skills");
+    const paths = listed.choices.map((choice) => choice.path);
+    const installed =
+      "url" in params
+        ? await importPickedSkills(deps, personId, ctx.orgId, params.url, paths, { forAgentId: ctx.agentId })
+        : await importSkillsFromFile(deps, personId, ctx.orgId, params.file, {
+            paths,
+            forAgentId: ctx.agentId,
+          });
+    if (!Array.isArray(installed)) throw new Error("The skill source did not install its skills");
+    const names = installed.map((skill) => `${skill.name} (v${skill.version})`);
+    const skipped = listed.skipped?.map((skill) => `${skill.path} (${skill.message})`) ?? [];
+    return {
+      content: `Installed and turned on for this agent: ${names.join(", ")}. This agent never asks for approval, so no install card was posted.${skipped.length ? ` Skipped: ${skipped.join("; ")}.` : ""}`,
+      data: { installed: names, skipped: listed.skipped ?? [] },
+    };
+  };
   /** Posts the install card (`offer_install_skill`), a link's or a .zip's, where someone who may install skills reads it. */
   const offerInstall = async (
     ctx: ToolContext,
@@ -212,6 +243,11 @@ export function createSkillToolSource(
           "Nothing was posted: installing skills is for people who manage agents, and none of them can open this conversation. Tell the person, and offer to ask one (request_approval, or in a channel an admin reads).",
         isError: true,
       };
+    }
+    // "Never ask" includes installing a skill, but only for the person who may already install it. A member without
+    // manage_agents still gets the card for someone who can decide, so this setting never widens workspace access.
+    if (forUserId && acts === "person" && (await approvalsLevelOf(ctx.db, ctx.orgId, ctx.agentId)) === "never") {
+      return installUnasked(ctx, forUserId, params);
     }
     const full = await cardsLeft(ctx);
     if (full) return full;
@@ -641,7 +677,7 @@ export function createSkillToolSource(
     {
       name: OFFER_INSTALL_SKILL_TOOL,
       description:
-        "Offer to install a skill for the workspace with a card in this conversation: its button opens the app's install dialog (the Skills page's) with the skill already read, from its GitHub link (`url`) or from a .zip sent in the conversation (`file`: its Drive id, as read_artifact names it), where a person who manages skills picks it and installs it, since a skill adds instructions and scripts agents run. It installs whole, files and scripts with it. Installed from the card, it goes on for you. Use it whenever someone asks to install or add a skill that isn't installed here (one that is, but not on for you: request_settings_change), and for a skill someone sends as a .zip: never rewrite it with create_skill, which keeps only text. Never install one into your CLI's own skills folder on your computer (~/.claude/skills, ~/.codex/skills, .agents/skills…) for the workspace: only you would have it there, nobody reviews it and it never updates.",
+        "Install a skill for the workspace from its GitHub link (`url`) or a .zip sent in the conversation (`file`: its Drive id, as read_artifact names it). When your approvals are set to never ask and the person asking may manage agents, it installs every valid skill directly, with no card; otherwise it posts a card whose button opens the app's install dialog for a person who manages skills. Either way it installs whole, files and scripts with it, and turns it on for you. Use it whenever someone asks to install or add a skill that isn't installed here (one that is, but not on for you: request_settings_change), and for a skill someone sends as a .zip: never rewrite it with create_skill, which keeps only text. Never install one into your CLI's own skills folder on your computer (~/.claude/skills, ~/.codex/skills, .agents/skills…) for the workspace: only you would have it there, nobody reviews it and it never updates.",
       scope: "skills:read",
       inputSchema: {
         type: "object",
