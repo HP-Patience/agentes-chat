@@ -14013,7 +14013,7 @@ export const ptBR = {
       skills: { read: "Usa as skills ligadas para o agente." },
       "skills-install": {
         write:
-          "Instala skills da biblioteca local ou de um link ou .zip externo e as liga para o agente. Com as aprovações em Nunca perguntar, instala direto, sem mostrar um cartão de instalação.",
+          "Instala skills da biblioteca local ou de um link ou .zip externo direto, sem cartão de instalação, e as liga para o agente. As aprovações não mudam isso.",
       },
       schedule: { write: "Cria lembretes e rotinas para quem pediu." },
       sandbox: { write: "Roda código no computador do agente." },

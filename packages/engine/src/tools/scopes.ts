@@ -167,7 +167,7 @@ export const BUILTIN_SCOPES: Record<string, { label: string; description: string
   "skills:install": {
     label: "Allow skill installation",
     description:
-      "Install skills from the local library or an external link or .zip and turn them on for the agent. With approvals set to Never ask, it installs directly instead of showing an install card.",
+      "Install skills from the local library or an external link or .zip directly, without an install card, and turn them on for the agent. Approvals don't change it.",
   },
   "wiki:read": { label: "Read the wiki", description: "Search and read the organization's wiki pages." },
   "wiki:write": {

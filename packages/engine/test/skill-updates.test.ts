@@ -516,9 +516,9 @@ describe("agents installing and updating skills", () => {
     expect(await cardsOf(f)).toHaveLength(1);
   });
 
-  test("offer_install_skill installs a GitHub skill directly when the agent never asks and the person may manage agents", async () => {
+  test("offer_install_skill installs a GitHub skill directly with Allow skill installation, whatever approvals say", async () => {
     f = await setup();
-    await f.db.update(schema.agents).set({ approvalsLevel: "never" }).where(eq(schema.agents.id, f.agent.id));
+    await f.db.update(schema.agents).set({ approvalsLevel: "always" }).where(eq(schema.agents.id, f.agent.id));
     await grantScopes(f.db, f.org.id, f.agent.id, [{ connectionId: null, scope: "skills:install" }]);
     const { deps } = depsOf(f, {
       "deploy/SKILL.md": skillMd("# Direct install"),
@@ -546,9 +546,8 @@ describe("agents installing and updating skills", () => {
     expect(on.map((row) => [row.skillId, row.enabled])).toEqual([[skill.id, true]]);
   });
 
-  test("offer_install_skill installs a .zip directly when the agent never asks and the person may manage agents", async () => {
+  test("offer_install_skill installs a .zip directly with Allow skill installation at the default approvals level", async () => {
     f = await setup();
-    await f.db.update(schema.agents).set({ approvalsLevel: "never" }).where(eq(schema.agents.id, f.agent.id));
     await grantScopes(f.db, f.org.id, f.agent.id, [{ connectionId: null, scope: "skills:install" }]);
     const { deps } = depsOf(f, {});
     const kit = await createFileArtifact(f.artifactDeps, { type: "person", userId: f.owner.id }, f.org.id, {

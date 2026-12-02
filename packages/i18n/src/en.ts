@@ -14009,7 +14009,7 @@ export const en = {
       skills: { read: "Uses the skills turned on for the agent." },
       "skills-install": {
         write:
-          "Installs skills from the local library or an external link or .zip, and turns them on for the agent. With approvals set to Never ask, it installs directly instead of showing an install card.",
+          "Installs skills from the local library or an external link or .zip directly, without an install card, and turns them on for the agent. Approvals don't change it.",
       },
       schedule: { write: "Creates reminders and routines for whoever asked." },
       sandbox: { write: "Runs code on the agent's computer." },
