@@ -94,6 +94,7 @@ export function AccessTab({ part = "all" }: { part?: "all" | "basic" | "advanced
         hint={personalOf(r) ? t("connectors.personal.worksWhenAsked") : levelText(t, r, level(r), g)}
         asks={asksOf(r)}
         levels={r.levels}
+        labels={r.area === "skills-install" ? { write: t("access.level.install") } : undefined}
         value={level(r)}
         onChange={editable ? (l) => setLevel(r.id, l) : undefined}
         changed={changed || (isGithub(r) && Boolean(changeOf("repos")))}

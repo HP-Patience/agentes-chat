@@ -168,6 +168,7 @@ import {
 } from "@agenteschat/engine";
 import { createOpenAIEmbeddings, createVoyageEmbeddings, type ModelProvider } from "@agenteschat/providers";
 import { type AppleTokenRevoker, appleTokenRevoker } from "./auth";
+import { localSkillLibrary } from "./local-skills";
 import { hookConfig } from "./routes/app/context";
 import { version } from "./version";
 import { WAKE_TOPIC } from "./workers";
@@ -551,6 +552,7 @@ export function buildEngine(o: EngineOptions) {
         judge: context.judge,
         computer: sandbox,
         context,
+        localSkills: localSkillLibrary(config),
       }),
       createCalendarToolSource({ db, pubsub: adapters.pubsub, publicUrl: config.PUBLIC_URL }),
       createScheduleToolSource({

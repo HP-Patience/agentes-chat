@@ -56,6 +56,7 @@ const AREA_ICON: Record<string, IconName> = {
   calendar: "calendar",
   wiki: "book",
   skills: "bolt",
+  "skills-install": "bolt",
   schedule: "routines",
   sandbox: "computer",
   browser: "globe",
@@ -175,6 +176,7 @@ export function LevelRow({
   hint,
   asks = [],
   levels,
+  labels,
   value,
   onChange,
   tag,
@@ -196,6 +198,8 @@ export function LevelRow({
   hint?: ReactNode;
   asks?: string[];
   levels: Level[];
+  /** What a level is called here when the usual "Read"/"Write" isn't its job ("Install"). */
+  labels?: Partial<Record<Level, string>>;
   value: LevelState;
   onChange?: (level: Level) => void;
   /** Next to the name ("Alterado" on the agent page). */
@@ -215,7 +219,7 @@ export function LevelRow({
 }) {
   const { t } = useTranslation();
   const options = [
-    ...levels.map((l) => ({ value: l as LevelState, label: t(`access.level.${l}`) })),
+    ...levels.map((l) => ({ value: l as LevelState, label: labels?.[l] ?? t(`access.level.${l}`) })),
     ...(value === "custom" ? [{ value: "custom" as LevelState, label: t("access.level.custom") }] : []),
   ];
   return (
@@ -249,7 +253,7 @@ export function LevelRow({
           />
         ) : (
           <Chip icon={value === "none" ? "dash" : value === "custom" ? "settings" : "check"}>
-            {t(`access.level.${value}`)}
+            {labels?.[value as Level] ?? t(`access.level.${value}`)}
           </Chip>
         )}
       </span>

@@ -56,6 +56,7 @@ describe("one level per connector and built-in area", () => {
       ["area:issues", "none/write"],
       ["area:calendar", "none/write"],
       ["area:skills", "none/read"],
+      ["area:skills-install", "none/write"],
     ]);
     const github = resources[0];
     if (!github) throw new Error("github");
@@ -91,7 +92,12 @@ describe("one level per connector and built-in area", () => {
     expect(levelIn(denied, "connector:conn-gh")).toBe("custom");
     // "All tools": every connector and area is Ler e escrever (or its top level).
     const all = fakeAccessTree(input({ all: true }), conns);
-    expect(levelsOf(all)).toMatchObject({ "connector:conn-gh": "write", "area:drive": "write", "area:skills": "read" });
+    expect(levelsOf(all)).toMatchObject({
+      "connector:conn-gh": "write",
+      "area:drive": "write",
+      "area:skills": "read",
+      "area:skills-install": "none",
+    });
     expect(levelIn(undefined, "connector:conn-gh")).toBe("none");
   });
 
@@ -156,6 +162,7 @@ describe("one level per connector and built-in area", () => {
       "area:context": "write",
       "area:drive": "none",
       "area:skills": "read",
+      "area:skills-install": "none",
     });
     expect(levelOf(resourcesOf(after)[0] as never)).toBe("custom");
   });
@@ -226,6 +233,7 @@ describe("Configurações → Agentes e acesso: the matrix", () => {
       "Tarefas",
       "Agenda",
       "Skills",
+      "Instalação de skills",
     ]);
     expect(section.getByRole("button", { name: "Atlas em Skills: Ler" })).toBeTruthy();
     await click(section.getByRole("button", { name: "Atlas em Drive: Sem acesso" }));

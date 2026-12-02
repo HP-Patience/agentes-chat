@@ -90,6 +90,7 @@ export const BUILTIN_TOOLS: Record<string, string[]> = {
     "offer_install_skill",
     "update_skill_from_source",
   ],
+  "skills:install": ["install_local_skills"],
   "schedule:write": [
     "schedule_reminder",
     "create_routine",

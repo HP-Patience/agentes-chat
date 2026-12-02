@@ -68,6 +68,11 @@ const BUILTINS: { scope: string; label: string; tools: FakeTool[] }[] = [
     ],
   },
   {
+    scope: "skills:install",
+    label: "Instalar skills",
+    tools: [tool("install_local_skills", "Instalar skill local", "Instala uma skill da biblioteca local.")],
+  },
+  {
     scope: "",
     label: "Perguntar à pessoa",
     tools: [tool("ask_user", "Perguntar", "Faz uma pergunta curta e espera.")],
@@ -129,11 +134,21 @@ export function fakeAccessTree(
   const toolState = (c: string | null, name: string, scope: string): AccessState => {
     if (denied(c, name)) return "denied";
     if (allowed(c, name)) return "granted";
-    if (scope === "" || scopeGranted(c, scope) || (c && input.connectors[c]) || input.all) return "inherited";
+    if (
+      scope === "" ||
+      scopeGranted(c, scope) ||
+      (c && input.connectors[c]) ||
+      (input.all && scope !== "skills:install")
+    )
+      return "inherited";
     return "off";
   };
   const scopeState = (c: string | null, scope: string): AccessState =>
-    scopeGranted(c, scope) ? "granted" : (c && input.connectors[c]) || input.all || scope === "" ? "inherited" : "off";
+    scopeGranted(c, scope)
+      ? "granted"
+      : (c && input.connectors[c]) || (input.all && scope !== "skills:install") || scope === ""
+        ? "inherited"
+        : "off";
   const builtins: AccessScope[] = BUILTINS.map((b) => ({
     scope: b.scope,
     label: b.label,

@@ -11,6 +11,7 @@ import {
   enqueueSkillUpdates,
   ForbiddenError,
   getSkill,
+  grantScopes,
   importSkillFromUrl,
   importSkillsFromFile,
   insertMessage,
@@ -436,6 +437,50 @@ const cardsOf = async (fx: Fixture) =>
   );
 
 describe("agents installing and updating skills", () => {
+  test("install_local_skills lists the desktop library and turns picked folders on for its agent", async () => {
+    f = await setup();
+    await grantScopes(f.db, f.org.id, f.agent.id, [{ connectionId: null, scope: "skills:install" }]);
+    const { deps } = depsOf(f, {});
+    const source = createSkillToolSource({
+      ...deps,
+      localSkills: {
+        list: () => ({
+          available: true,
+          root: "C:/Users/test/.agents/skills",
+          skills: [{ folder: "deploy", name: "deploy", description: "Ships safely." }],
+        }),
+        zip: (folder) => {
+          if (folder !== "deploy") throw new Error("unknown folder");
+          return zip([["deploy/SKILL.md", skillMd("# Local deploy")]]);
+        },
+      },
+    });
+    const gateway = createToolGateway({ sources: [source] });
+    const ctx = await runFor(f, f.owner.id);
+    const invoke = async (input: Record<string, unknown>) => {
+      const res = await gateway.invoke(ctx, {
+        toolUseId: `tu_${crypto.randomUUID()}`,
+        name: "install_local_skills",
+        input,
+      });
+      if (res.type !== "result") throw new Error(`not a result: ${res.type}`);
+      return res.output;
+    };
+
+    const listed = await invoke({});
+    expect(listed.content).toContain("- deploy: deploy — Ships safely.");
+    const installed = await invoke({ folders: ["deploy"] });
+    expect(installed.content).toContain("Installed and turned on for this agent: deploy (v1).");
+    const [skill] = await f.db.select().from(schema.skills).where(eq(schema.skills.orgId, f.org.id));
+    if (!skill) throw new Error("nothing installed");
+    expect(skill.name).toBe("deploy");
+    const on = await f.db
+      .select()
+      .from(schema.agentSkills)
+      .where(and(eq(schema.agentSkills.orgId, f.org.id), eq(schema.agentSkills.agentId, f.agent.id)));
+    expect(on.map((r) => [r.skillId, r.enabled])).toEqual([[skill.id, true]]);
+  });
+
   test("offer_install_skill posts the install card for who may confirm; only GitHub links, never one installed", async () => {
     f = await setup();
     const member = await addMember(f.db, f.org.id, "member");

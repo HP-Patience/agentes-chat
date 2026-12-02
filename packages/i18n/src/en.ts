@@ -13958,7 +13958,7 @@ export const en = {
     kindLabel: "Show",
     kind: { connectors: "Connectors", builtin: "Built-in" },
     agentCol: "Agent",
-    level: { none: "No access", read: "Read", write: "Read and write", custom: "Custom" },
+    level: { none: "No access", read: "Read", write: "Read and write", install: "Install", custom: "Custom" },
     levelOf: "Level in {{name}}",
     cell: "{{agent}} in {{resource}}: {{level}}",
     cellAsks: "{{agent}} in {{resource}}: {{level}}, sensitive actions ask for approval",
@@ -13985,6 +13985,7 @@ export const en = {
       calendar: "Calendar",
       wiki: "Wiki",
       skills: "Skills",
+      "skills-install": "Skill installation",
       schedule: "Reminders and routines",
       sandbox: "Run code",
       browser: "Browser",
@@ -14006,6 +14007,9 @@ export const en = {
       },
       wiki: { read: "Searches and reads the wiki.", write: "Reads the wiki and edits it when someone asks." },
       skills: { read: "Uses the skills turned on for the agent." },
+      "skills-install": {
+        write: "Installs skills from this computer's local library and turns them on for the agent.",
+      },
       schedule: { write: "Creates reminders and routines for whoever asked." },
       sandbox: { write: "Runs code on the agent's computer." },
       browser: {
@@ -21286,6 +21290,10 @@ export const en = {
     create_skill: {
       label: "Create skill",
       description: "Turns what it did into a skill of its own when a person asks. Shows in Skills, with Undo.",
+    },
+    install_local_skills: {
+      label: "Install local skill",
+      description: "Installs skills from this computer's local library and turns them on for the agent.",
     },
     schedule_reminder: {
       label: "Create reminder",

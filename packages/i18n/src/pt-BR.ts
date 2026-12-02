@@ -13966,7 +13966,7 @@ export const ptBR = {
     kindLabel: "Mostrar",
     kind: { connectors: "Conectores", builtin: "Nativos" },
     agentCol: "Agente",
-    level: { none: "Sem acesso", read: "Ler", write: "Ler e escrever", custom: "Personalizado" },
+    level: { none: "Sem acesso", read: "Ler", write: "Ler e escrever", install: "Instalar", custom: "Personalizado" },
     levelOf: "Nível em {{name}}",
     cell: "{{agent}} em {{resource}}: {{level}}",
     cellAsks: "{{agent}} em {{resource}}: {{level}}, ações sensíveis pedem aprovação",
@@ -13993,6 +13993,7 @@ export const ptBR = {
       calendar: "Agenda",
       wiki: "Wiki",
       skills: "Skills",
+      "skills-install": "Instalação de skills",
       schedule: "Lembretes e rotinas",
       sandbox: "Rodar código",
       browser: "Navegador",
@@ -14010,6 +14011,9 @@ export const ptBR = {
       calendar: { read: "Vê a agenda e horários livres.", write: "Vê a agenda e propõe eventos. Quem pediu confirma." },
       wiki: { read: "Busca e lê a wiki.", write: "Lê a wiki e edita quando alguém pede." },
       skills: { read: "Usa as skills ligadas para o agente." },
+      "skills-install": {
+        write: "Instala skills da biblioteca local deste computador e as liga para o agente.",
+      },
       schedule: { write: "Cria lembretes e rotinas para quem pediu." },
       sandbox: { write: "Roda código no computador do agente." },
       browser: {
@@ -21065,6 +21069,10 @@ export const ptBR = {
     create_skill: {
       label: "Criar skill",
       description: "Transforma o que fez numa skill própria quando uma pessoa pede. Aparece em Skills, com Desfazer.",
+    },
+    install_local_skills: {
+      label: "Instalar skill local",
+      description: "Instala skills da biblioteca local deste computador e as liga para o agente.",
     },
     schedule_reminder: {
       label: "Criar lembrete",

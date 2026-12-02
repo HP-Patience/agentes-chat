@@ -32384,6 +32384,9 @@
   "access.level.write": {
     "value": "Read and write"
   },
+  "access.level.install": {
+    "value": "Install"
+  },
   "access.level.custom": {
     "value": "Custom"
   },
@@ -32459,6 +32462,9 @@
   "access.area.skills": {
     "value": "Skills"
   },
+  "access.area.skills-install": {
+    "value": "Skill installation"
+  },
   "access.area.schedule": {
     "value": "Reminders and routines"
   },
@@ -32510,6 +32516,9 @@
   },
   "access.areaText.skills.read": {
     "value": "Uses the skills turned on for the agent."
+  },
+  "access.areaText.skills-install.write": {
+    "value": "Installs skills from this computer's local library and turns them on for the agent."
   },
   "access.areaText.schedule.write": {
     "value": "Creates reminders and routines for whoever asked."
@@ -49989,6 +49998,12 @@
   },
   "builtinTools.create_skill.description": {
     "value": "Turns what it did into a skill of its own when a person asks. Shows in Skills, with Undo."
+  },
+  "builtinTools.install_local_skills.label": {
+    "value": "Install local skill"
+  },
+  "builtinTools.install_local_skills.description": {
+    "value": "Installs skills from this computer's local library and turns them on for the agent."
   },
   "builtinTools.schedule_reminder.label": {
     "value": "Create reminder"

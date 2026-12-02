@@ -57,6 +57,7 @@ export const AREA_ORDER = [
   "calendar",
   "wiki",
   "skills",
+  "skills-install",
   "schedule",
   "sandbox",
   "browser",
@@ -64,11 +65,12 @@ export const AREA_ORDER = [
 ];
 
 /** Areas "all tools" doesn't cover: running code, and the agent's browser and desktop (ADR 0040, ADR 0058). */
-export const NOT_IN_ALL_AREAS = ["sandbox", "browser", "desktop"];
+export const NOT_IN_ALL_AREAS = ["sandbox", "browser", "desktop", "skills-install"];
 
 /** "drive:read" → "drive"; "memory:write" → "context"; "" (always-on "ask the person") → null. */
 export function builtinArea(scope: string): string | null {
   if (scope === "") return null;
+  if (scope === "skills:install") return "skills-install";
   const prefix = scope.split(":")[0] ?? "";
   if (prefix === "memory") return "context";
   if (prefix === "artifacts") return "drive";

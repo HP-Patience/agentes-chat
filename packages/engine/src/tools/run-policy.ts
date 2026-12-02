@@ -292,6 +292,7 @@ const INTERNAL_BY_NAME: Readonly<Record<string, InternalArea>> = {
   update_skill: "skills",
   update_skill_from_source: "skills",
   create_skill: "skills",
+  install_local_skills: "skills",
   // Boards and widgets for the person behind the run (ADR 0135 §10): private until the person widens them.
   create_dashboard: "dashboards",
   create_widget: "dashboards",
@@ -307,6 +308,7 @@ const INTERNAL_BY_SCOPE: Readonly<Record<string, InternalArea>> = {
   "sandbox:run": "code",
   "browser:use": "browser",
   "desktop:use": "desktop",
+  "skills:install": "skills",
   // Contacts and descriptions in the Vault (ADR 0144): never a value, and an agent deletes only what it saved.
   "vault:write": "vault",
 };

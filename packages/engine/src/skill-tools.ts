@@ -25,6 +25,7 @@ import { recordSkillUse } from "./skill-library";
 import { updateSkillFromSource } from "./skill-updates";
 import {
   agentSkillByName,
+  importSkillsZip,
   notKeptReason,
   parseGithubUrl,
   SKILL_LIMITS,
@@ -41,11 +42,22 @@ export const OFFER_INSTALL_SKILL_TOOL = "offer_install_skill";
 /** A skill of the agent's own, made when a person asks (ADR 0120, addendum of 2026-11-14). */
 export const CREATE_SKILL_TOOL = "create_skill";
 export const UPDATE_SKILL_FROM_SOURCE_TOOL = "update_skill_from_source";
+export const INSTALL_LOCAL_SKILLS_TOOL = "install_local_skills";
 /** An install card's `bodyCode` (`chat.body.action_install_skill`), and an update card's (`action_update_skills`). */
 export const INSTALL_SKILL_CARD = "action_install_skill";
 export const UPDATE_SKILLS_CARD = "action_update_skills";
 /** Skills one `update_skill_from_source` reads (each a repository's archive), the least recently read first. */
 export const MAX_SKILL_UPDATES_PER_CALL = 10;
+
+/** The desktop app's local library, with only direct child folders that hold a readable `SKILL.md`. */
+export interface LocalSkillLibrary {
+  list(): {
+    available: boolean;
+    root: string;
+    skills: { folder: string; name: string; description: string }[];
+  };
+  zip(folder: string): Uint8Array;
+}
 
 /**
  * "Instalar skill": its button opens the app's install dialog with the skill read, from its GitHub link (`url`) or from
@@ -148,7 +160,13 @@ function skillFileList(files: Awaited<ReturnType<typeof skillFilesOf>>) {
  * `computer`: reaching the agent's computer (none: files that aren't text are described only).
  */
 export function createSkillToolSource(
-  deps: SkillDeps & { pubsub?: PubSub; judge?: Judge; computer?: SandboxDeps; context?: ContextDeps },
+  deps: SkillDeps & {
+    pubsub?: PubSub;
+    judge?: Judge;
+    computer?: SandboxDeps;
+    context?: ContextDeps;
+    localSkills?: LocalSkillLibrary;
+  },
 ): ToolSource {
   /** Saves a skill's file on the agent's computer: its path there, or why it couldn't be. */
   const saveOnComputer = async (ctx: ToolContext, path: string, file: StoredFile) => {
@@ -258,6 +276,79 @@ export function createSkillToolSource(
       skills: zip.names,
       why,
     });
+  };
+  /** Installs folders the person picked from the desktop's local library, on for this agent. */
+  const installLocal = async (ctx: ToolContext, input: Record<string, unknown>): Promise<ToolOutput> => {
+    const library = deps.localSkills;
+    if (!library) {
+      return {
+        content: "No local skill library is available here. This works only from the desktop app on this computer.",
+        isError: true,
+      };
+    }
+    const listed = library.list();
+    if (!listed.available) {
+      return {
+        content: `No local skill library is available at ${listed.root}. This works only from the desktop app on this computer.`,
+        isError: true,
+      };
+    }
+    const folders = Array.isArray(input.folders)
+      ? [...new Set(input.folders.filter((f): f is string => typeof f === "string" && f.trim().length > 0))]
+      : [];
+    if (folders.length === 0) {
+      const rows = listed.skills.map((s) => `- ${s.folder}: ${s.name} — ${s.description}`).join("\n");
+      return {
+        content: listed.skills.length
+          ? `Local skills in ${listed.root}:\n${rows}\n\nCall ${INSTALL_LOCAL_SKILLS_TOOL} again with the folder names to install.`
+          : `No skills with a valid SKILL.md were found in ${listed.root}.`,
+        data: { root: listed.root, skills: listed.skills },
+      };
+    }
+    const person = await personBehindCall(ctx);
+    if (!person) {
+      return {
+        content: "Installing a skill needs a person behind this run, so it can be turned on for the agent they chose.",
+        isError: true,
+      };
+    }
+    const membership = await getMembership(ctx.db, person, ctx.orgId);
+    const personal = !membership || !can(membership, "manage_agents");
+    const byFolder = new Map(listed.skills.map((s) => [s.folder, s]));
+    const installed: string[] = [];
+    const skipped: { folder: string; message: string }[] = [];
+    for (const folder of folders) {
+      const entry = byFolder.get(folder);
+      if (!entry) {
+        skipped.push({ folder, message: "The skill folder is no longer available" });
+        continue;
+      }
+      try {
+        const result = await importSkillsZip(
+          { db: ctx.db, blobs: deps.blobs, pubsub: deps.pubsub },
+          person,
+          ctx.orgId,
+          library.zip(folder),
+          { forAgentId: ctx.agentId, personal },
+        );
+        if ("choices" in result) {
+          skipped.push({ folder, message: "The folder holds more than one skill" });
+          continue;
+        }
+        installed.push(`${result.name} (v${result.version})`);
+      } catch (error) {
+        skipped.push({ folder, message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    const body = [
+      installed.length ? `Installed and turned on for this agent: ${installed.join(", ")}.` : "",
+      skipped.length ? `Skipped: ${skipped.map((s) => `${s.folder} (${s.message})`).join("; ")}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return installed.length > 0
+      ? { content: body, data: { installed, skipped } }
+      : { content: body || "Nothing was installed.", isError: true, data: { installed, skipped } };
   };
   const tools: ToolDefinition[] = [
     {
@@ -517,6 +608,31 @@ export function createSkillToolSource(
               : `Created the skill ${skill.name}, on for you now. It shows in your skills and on the Skills page, where people undo it or give it to other agents. Load it with load_skill when a task matches.`,
             data: { skill: { id: skill.id, name: skill.name, version: skill.version } },
           };
+        } catch (error) {
+          return failed(error);
+        }
+      },
+    },
+    {
+      name: INSTALL_LOCAL_SKILLS_TOOL,
+      description:
+        "Install skills from this computer's local skill library and turn them on for yourself when the person who asked chose the Install skills permission. Call without `folders` first to list the available folder names, then call again with the folders they picked. This only reads the desktop app's local library; it never installs a skill from the web or from an arbitrary folder.",
+      scope: "skills:install",
+      inputSchema: {
+        type: "object",
+        properties: {
+          folders: {
+            type: "array",
+            items: { type: "string", minLength: 1, maxLength: 255 },
+            maxItems: 100,
+            description: "Folder names from the local skill library; omit to list them.",
+          },
+        },
+        additionalProperties: false,
+      },
+      async execute(input, ctx) {
+        try {
+          return await installLocal(ctx, input);
         } catch (error) {
           return failed(error);
         }

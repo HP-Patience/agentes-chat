@@ -164,6 +164,10 @@ export const BUILTIN_SCOPES: Record<string, { label: string; description: string
   },
   "issues:write": { label: "Issues", description: "Create and update issues." },
   "skills:read": { label: "Use skills", description: "Load the skills enabled for the agent." },
+  "skills:install": {
+    label: "Install skills",
+    description: "Install skills from this computer's local skill library and turn them on for the agent.",
+  },
   "wiki:read": { label: "Read the wiki", description: "Search and read the organization's wiki pages." },
   "wiki:write": {
     label: "Write to the wiki",
@@ -321,7 +325,7 @@ export function impliedByWrite(scope: string) {
 }
 
 /** Scopes that "all tools" (`*`) doesn't cover: the agent's computer (commands, its browser, its desktop). */
-export const NOT_IN_ALL: ReadonlySet<string> = new Set(["sandbox:run", "browser:use", "desktop:use"]);
+export const NOT_IN_ALL: ReadonlySet<string> = new Set(["sandbox:run", "browser:use", "desktop:use", "skills:install"]);
 
 export const isAllowed = (state: AccessState) => state === "granted" || state === "inherited";
 

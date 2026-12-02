@@ -12807,6 +12807,7 @@
       "none": "无权限",
       "read": "读取",
       "write": "读写",
+      "install": "安装",
       "custom": "自定义"
     },
     "levelOf": "在 {{name}} 中的级别",
@@ -12832,6 +12833,7 @@
       "calendar": "日历",
       "wiki": "Wiki",
       "skills": "技能",
+      "skills-install": "技能安装",
       "schedule": "提醒和例行工作",
       "sandbox": "运行代码",
       "browser": "浏览器",
@@ -12863,6 +12865,9 @@
       },
       "skills": {
         "read": "使用为该智能体开启的技能。"
+      },
+      "skills-install": {
+        "write": "从这台电脑的本机技能库安装技能，并为该智能体启用。"
       },
       "schedule": {
         "write": "为提出请求的人创建提醒和例行工作。"
@@ -19777,6 +19782,10 @@
     "offer_install_skill": {
       "label": "提议安装技能",
       "description": "发布一张卡片，其按钮打开安装界面，技能已从链接或 .zip 中读取。"
+    },
+    "install_local_skills": {
+      "label": "安装本机技能",
+      "description": "从这台电脑的本机技能库安装技能，并为该智能体启用。"
     },
     "update_skill_from_source": {
       "label": "从链接更新技能",

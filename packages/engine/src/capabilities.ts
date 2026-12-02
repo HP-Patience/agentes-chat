@@ -213,9 +213,14 @@ export function describeCapabilities(
     }
     // One line for both: every DM's prompt carries it (the size ceiling in turns-eval.test.ts).
     const make = names.has("create_skill") ? "Asked to make one: `create_skill`. " : "";
+    if (names.has("install_local_skills")) {
+      lines.push(
+        "- To install from this computer's local skill library: `install_local_skills`. Call it without `folders` to list them, then with the folder names the person picked. Use `offer_install_skill` for a GitHub link or a .zip.",
+      );
+    }
     if (names.has("offer_install_skill")) {
       lines.push(
-        `- To install a skill: \`offer_install_skill\`. ${make}Never a repository or your CLI's own skills folder (~/.claude/skills…). To update installed ones from their links: \`update_skill_from_source\`.`,
+        `- To install a skill from a GitHub link or a .zip: \`offer_install_skill\`. ${make}Never copy a skill into your CLI's own skills folder (~/.claude/skills…). To update installed ones from their links: \`update_skill_from_source\`.`,
       );
     } else if (make) lines.push(`- ${make}Never a repository or your CLI's own skills folder (~/.claude/skills…).`);
     if (names.has("request_settings_change")) {

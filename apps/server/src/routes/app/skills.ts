@@ -1,7 +1,3 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, relative } from "node:path";
-import { isLoopback } from "@agenteschat/client/lib/server";
 import { connectorOAuthApps } from "@agenteschat/config";
 import { and, eq, schema } from "@agenteschat/db";
 import {
@@ -51,11 +47,11 @@ import {
   updateSkill,
   updateSkillFromSource,
   ValidationError,
-  zip,
 } from "@agenteschat/engine";
-import { SKILL_ZIP_BASE64_CHARS, SKILL_ZIP_BYTES } from "@agenteschat/tokens/skills";
+import { SKILL_ZIP_BASE64_CHARS } from "@agenteschat/tokens/skills";
 import { createRoute, z } from "@hono/zod-openapi";
 import { apiError, errorResponse } from "../../http/errors";
+import { listLocalSkills, localSkillZip } from "../../local-skills";
 import { githubAppOf } from "../github-app";
 import {
   type AppDeps,
@@ -281,62 +277,6 @@ const LocalSkill = z
     description: z.string(),
   })
   .openapi("LocalSkill");
-
-type LocalSkillEntry = z.infer<typeof LocalSkill>;
-
-/** The desktop app's local skill library, readable only by a server on this computer (never by a deployment). */
-const localSkillsRoot = (config: AppDeps["config"]) => config.LOCAL_SKILLS_DIR ?? join(homedir(), ".agents", "skills");
-
-const localSkillsAvailable = (config: AppDeps["config"]) =>
-  isLoopback(new URL(config.PUBLIC_URL).origin) &&
-  (config.INSTALL_MODE === "desktop" || config.INSTALL_MODE === "native");
-
-/** Every direct child of the local library with a readable `SKILL.md`; symlinks and hidden folders stay out. */
-function listLocalSkills(config: AppDeps["config"]): { available: boolean; root: string; skills: LocalSkillEntry[] } {
-  const root = localSkillsRoot(config);
-  if (!localSkillsAvailable(config) || !existsSync(root)) return { available: false, root, skills: [] };
-  const skills: LocalSkillEntry[] = [];
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
-    try {
-      const folder = join(root, entry.name);
-      const skillMd = join(folder, "SKILL.md");
-      if (!lstatSync(skillMd).isFile()) continue;
-      const parsed = parseSkillMarkdown(readFileSync(skillMd, "utf8"));
-      skills.push({ folder: entry.name, name: parsed.name, description: parsed.description });
-    } catch {
-      // A folder without a valid SKILL.md is not offered; importing it would fail with the same reason.
-    }
-  }
-  return { available: true, root, skills: skills.sort((a, b) => a.name.localeCompare(b.name)) };
-}
-
-/** One local skill as the same folder zip the existing installer reads, without following symlinks. */
-function localSkillZip(config: AppDeps["config"], entry: LocalSkillEntry) {
-  const root = join(localSkillsRoot(config), entry.folder);
-  const files: [string, Uint8Array][] = [];
-  let bytes = 0;
-  const walk = (dir: string) => {
-    for (const child of readdirSync(dir, { withFileTypes: true })) {
-      if (child.name.startsWith(".") || child.name === "__MACOSX" || child.name === "node_modules") continue;
-      const path = join(dir, child.name);
-      const stat = lstatSync(path);
-      if (stat.isSymbolicLink()) continue;
-      if (stat.isDirectory()) {
-        walk(path);
-        continue;
-      }
-      if (!stat.isFile()) continue;
-      bytes += stat.size;
-      if (bytes > SKILL_ZIP_BYTES) {
-        throw new ValidationError(`The skill folder is larger than ${SKILL_ZIP_BYTES / 1024 / 1024} MB`);
-      }
-      files.push([relative(root, path).replaceAll("\\", "/"), readFileSync(path)]);
-    }
-  };
-  walk(root);
-  return zip(files);
-}
 
 /** Reading a link downloads the repository's archive (up to 50 MB): to list its skills, install or update one. */
 const LINK_READS = { limit: 60, windowMs: 3600_000 };
