@@ -14012,7 +14012,8 @@ export const ptBR = {
       wiki: { read: "Busca e lê a wiki.", write: "Lê a wiki e edita quando alguém pede." },
       skills: { read: "Usa as skills ligadas para o agente." },
       "skills-install": {
-        write: "Instala skills da biblioteca local deste computador e as liga para o agente.",
+        write:
+          "Instala skills da biblioteca local ou de um link ou .zip externo e as liga para o agente. Com as aprovações em Nunca perguntar, instala direto, sem mostrar um cartão de instalação.",
       },
       schedule: { write: "Cria lembretes e rotinas para quem pediu." },
       sandbox: { write: "Roda código no computador do agente." },

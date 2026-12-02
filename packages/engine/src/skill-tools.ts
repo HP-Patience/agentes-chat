@@ -40,6 +40,7 @@ import {
   skillZipOfFile,
 } from "./skills";
 import { approvalsLevelOf } from "./tools/run-policy";
+import { freshGrantedKeys, isAllowed, toolAccess } from "./tools/scopes";
 import type { ToolContext, ToolDefinition, ToolOutput, ToolSource } from "./tools/types";
 
 export const OFFER_INSTALL_SKILL_TOOL = "offer_install_skill";
@@ -244,10 +245,17 @@ export function createSkillToolSource(
         isError: true,
       };
     }
-    // "Never ask" includes installing a skill, but only for the person who may already install it. A member without
-    // manage_agents still gets the card for someone who can decide, so this setting never widens workspace access.
-    if (forUserId && acts === "person" && (await approvalsLevelOf(ctx.db, ctx.orgId, ctx.agentId)) === "never") {
-      return installUnasked(ctx, forUserId, params);
+    // "Never ask" includes installing a skill only when the agent also holds Allow skill installation. A member
+    // without manage_agents still gets the card for someone who can decide, so neither setting widens workspace access.
+    if (forUserId && acts === "person") {
+      const [level, granted] = await Promise.all([
+        approvalsLevelOf(ctx.db, ctx.orgId, ctx.agentId),
+        freshGrantedKeys(ctx.db, ctx.orgId, ctx.agentId),
+      ]);
+      const installAllowed = isAllowed(
+        toolAccess(granted, { name: INSTALL_LOCAL_SKILLS_TOOL, scope: "skills:install" }),
+      );
+      if (level === "never" && installAllowed) return installUnasked(ctx, forUserId, params);
     }
     const full = await cardsLeft(ctx);
     if (full) return full;
@@ -677,7 +685,7 @@ export function createSkillToolSource(
     {
       name: OFFER_INSTALL_SKILL_TOOL,
       description:
-        "Install a skill for the workspace from its GitHub link (`url`) or a .zip sent in the conversation (`file`: its Drive id, as read_artifact names it). When your approvals are set to never ask and the person asking may manage agents, it installs every valid skill directly, with no card; otherwise it posts a card whose button opens the app's install dialog for a person who manages skills. Either way it installs whole, files and scripts with it, and turns it on for you. Use it whenever someone asks to install or add a skill that isn't installed here (one that is, but not on for you: request_settings_change), and for a skill someone sends as a .zip: never rewrite it with create_skill, which keeps only text. Never install one into your CLI's own skills folder on your computer (~/.claude/skills, ~/.codex/skills, .agents/skills…) for the workspace: only you would have it there, nobody reviews it and it never updates.",
+        "Install a skill for the workspace from its GitHub link (`url`) or a .zip sent in the conversation (`file`: its Drive id, as read_artifact names it). When your approvals are set to never ask, the person asking may manage agents, and Allow skill installation is on, it installs every valid skill directly, with no card; otherwise it posts a card whose button opens the app's install dialog for a person who manages skills. Either way it installs whole, files and scripts with it, and turns it on for you. Use it whenever someone asks to install or add a skill that isn't installed here (one that is, but not on for you: request_settings_change), and for a skill someone sends as a .zip: never rewrite it with create_skill, which keeps only text. Never install one into your CLI's own skills folder on your computer (~/.claude/skills, ~/.codex/skills, .agents/skills…) for the workspace: only you would have it there, nobody reviews it and it never updates.",
       scope: "skills:read",
       inputSchema: {
         type: "object",

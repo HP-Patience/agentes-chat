@@ -14008,7 +14008,8 @@ export const en = {
       wiki: { read: "Searches and reads the wiki.", write: "Reads the wiki and edits it when someone asks." },
       skills: { read: "Uses the skills turned on for the agent." },
       "skills-install": {
-        write: "Installs skills from this computer's local library and turns them on for the agent.",
+        write:
+          "Installs skills from the local library or an external link or .zip, and turns them on for the agent. With approvals set to Never ask, it installs directly instead of showing an install card.",
       },
       schedule: { write: "Creates reminders and routines for whoever asked." },
       sandbox: { write: "Runs code on the agent's computer." },

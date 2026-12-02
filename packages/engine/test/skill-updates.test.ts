@@ -519,6 +519,7 @@ describe("agents installing and updating skills", () => {
   test("offer_install_skill installs a GitHub skill directly when the agent never asks and the person may manage agents", async () => {
     f = await setup();
     await f.db.update(schema.agents).set({ approvalsLevel: "never" }).where(eq(schema.agents.id, f.agent.id));
+    await grantScopes(f.db, f.org.id, f.agent.id, [{ connectionId: null, scope: "skills:install" }]);
     const { deps } = depsOf(f, {
       "deploy/SKILL.md": skillMd("# Direct install"),
       "deploy/references/steps.md": "1. Build.\n2. Ship.",
@@ -548,6 +549,7 @@ describe("agents installing and updating skills", () => {
   test("offer_install_skill installs a .zip directly when the agent never asks and the person may manage agents", async () => {
     f = await setup();
     await f.db.update(schema.agents).set({ approvalsLevel: "never" }).where(eq(schema.agents.id, f.agent.id));
+    await grantScopes(f.db, f.org.id, f.agent.id, [{ connectionId: null, scope: "skills:install" }]);
     const { deps } = depsOf(f, {});
     const kit = await createFileArtifact(f.artifactDeps, { type: "person", userId: f.owner.id }, f.org.id, {
       title: "kit-main.zip",
@@ -573,6 +575,22 @@ describe("agents installing and updating skills", () => {
     expect((await getSkill(f.db, f.owner.id, f.org.id, skill.id)).files.map((file) => file.path)).toContain(
       "references/steps.md",
     );
+  });
+
+  test("offer_install_skill still posts the card at never when Allow skill installation is off", async () => {
+    f = await setup();
+    await f.db.update(schema.agents).set({ approvalsLevel: "never" }).where(eq(schema.agents.id, f.agent.id));
+    const { deps } = depsOf(f, { "deploy/SKILL.md": skillMd("# Needs permission") });
+
+    const out = await call(deps, await runFor(f, f.owner.id), "offer_install_skill", {
+      url: LINK,
+      why: "Deploys safely",
+    });
+
+    expect(out.isError).toBeFalsy();
+    expect(out.content).toContain("Posted the card to install the skill");
+    expect(await cardsOf(f)).toHaveLength(1);
+    expect(await f.db.select().from(schema.skills).where(eq(schema.skills.orgId, f.org.id))).toHaveLength(0);
   });
 
   test("offer_install_skill takes a .zip sent in the conversation: the card installs it whole from Drive, on for its agent", async () => {
