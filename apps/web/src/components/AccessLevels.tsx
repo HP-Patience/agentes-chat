@@ -56,7 +56,7 @@ const AREA_ICON: Record<string, IconName> = {
   calendar: "calendar",
   wiki: "book",
   skills: "bolt",
-  "skills-install": "bolt",
+  "skills-install": "download",
   schedule: "routines",
   sandbox: "computer",
   browser: "globe",

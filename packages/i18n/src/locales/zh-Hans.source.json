@@ -32385,7 +32385,7 @@
     "value": "Read and write"
   },
   "access.level.install": {
-    "value": "Install"
+    "value": "Allow"
   },
   "access.level.custom": {
     "value": "Custom"
@@ -32463,7 +32463,7 @@
     "value": "Skills"
   },
   "access.area.skills-install": {
-    "value": "Skill installation"
+    "value": "Allow skill installation"
   },
   "access.area.schedule": {
     "value": "Reminders and routines"

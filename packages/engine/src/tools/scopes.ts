@@ -165,7 +165,7 @@ export const BUILTIN_SCOPES: Record<string, { label: string; description: string
   "issues:write": { label: "Issues", description: "Create and update issues." },
   "skills:read": { label: "Use skills", description: "Load the skills enabled for the agent." },
   "skills:install": {
-    label: "Install skills",
+    label: "Allow skill installation",
     description: "Install skills from this computer's local skill library and turn them on for the agent.",
   },
   "wiki:read": { label: "Read the wiki", description: "Search and read the organization's wiki pages." },

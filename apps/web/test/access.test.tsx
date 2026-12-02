@@ -233,7 +233,7 @@ describe("Configurações → Agentes e acesso: the matrix", () => {
       "Tarefas",
       "Agenda",
       "Skills",
-      "Instalação de skills",
+      "Permitir instalação de skills",
     ]);
     expect(section.getByRole("button", { name: "Atlas em Skills: Ler" })).toBeTruthy();
     await click(section.getByRole("button", { name: "Atlas em Drive: Sem acesso" }));

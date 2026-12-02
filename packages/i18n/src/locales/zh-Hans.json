@@ -12807,7 +12807,7 @@
       "none": "无权限",
       "read": "读取",
       "write": "读写",
-      "install": "安装",
+      "install": "允许",
       "custom": "自定义"
     },
     "levelOf": "在 {{name}} 中的级别",
@@ -12833,7 +12833,7 @@
       "calendar": "日历",
       "wiki": "Wiki",
       "skills": "技能",
-      "skills-install": "技能安装",
+      "skills-install": "允许技能安装",
       "schedule": "提醒和例行工作",
       "sandbox": "运行代码",
       "browser": "浏览器",
