@@ -772,13 +772,18 @@ export async function importSkillsZip(
   actorId: string,
   orgId: string,
   zip: Uint8Array,
-  options: { list?: boolean; forAgentId?: string; personal?: boolean } = {},
+  options: { list?: boolean; forAgentId?: string; personal?: boolean; localFolder?: string } = {},
 ): Promise<SkillDetail | SkillPick> {
   await requirePermission(deps.db, actorId, orgId, options.personal ? "read" : "manage_agents");
   const owner = options.personal ? actorId : null;
   const skills = zipSkills(zip);
   if (skills.found.size > 1 || (options.list && skills.found.size > 0)) return pickFrom(deps, orgId, owner, skills);
-  const skill = await saveSkill(deps, actorId, orgId, { ...(await skills.single()), owner });
+  const single = await skills.single();
+  const skill = await saveSkill(deps, actorId, orgId, {
+    ...single,
+    metadata: options.localFolder ? { ...single.metadata, localFolder: options.localFolder } : single.metadata,
+    owner,
+  });
   await turnOnFor(deps, actorId, orgId, options.forAgentId, [skill.id]);
   return skill;
 }

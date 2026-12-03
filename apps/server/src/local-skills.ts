@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { isLoopback } from "@agenteschat/client/lib/server";
 import { type LocalSkillLibrary, parseSkillMarkdown, ValidationError, zip } from "@agenteschat/engine";
 import { SKILL_ZIP_BYTES } from "@agenteschat/tokens/skills";
@@ -72,6 +72,26 @@ export function localSkillZip(config: LocalSkillsConfig, entry: LocalSkillEntry)
   };
   walk(root);
   return zip(files);
+}
+
+/** Delete one listed local skill folder, never following a symlink or leaving the library root. */
+export function deleteLocalSkill(config: LocalSkillsConfig, folder: string): LocalSkillEntry {
+  const listed = listLocalSkills(config);
+  if (!listed.available) throw new ValidationError("The local skill library is not available here");
+  const entry = listed.skills.find((skill) => skill.folder === folder);
+  if (!entry) throw new ValidationError("The local skill folder is no longer available");
+  const root = resolve(localSkillsRoot(config));
+  const target = resolve(root, entry.folder);
+  const inside = relative(root, target);
+  if (!inside || inside.startsWith("..") || isAbsolute(inside) || inside.includes("\\") || inside.includes("/")) {
+    throw new ValidationError("The local skill folder is outside the library");
+  }
+  const stat = lstatSync(target);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new ValidationError("The local skill folder is not a directory");
+  }
+  rmSync(target, { recursive: true, force: false });
+  return entry;
 }
 
 /** The same local library, exposed to the agent's install tool. */

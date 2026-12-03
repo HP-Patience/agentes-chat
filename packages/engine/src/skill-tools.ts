@@ -369,7 +369,7 @@ export function createSkillToolSource(
           person,
           ctx.orgId,
           library.zip(folder),
-          { forAgentId: ctx.agentId, personal },
+          { forAgentId: ctx.agentId, personal, localFolder: folder },
         );
         if ("choices" in result) {
           skipped.push({ folder, message: "The folder holds more than one skill" });

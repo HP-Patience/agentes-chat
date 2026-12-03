@@ -52,7 +52,7 @@ import {
 import { SKILL_ZIP_BASE64_CHARS } from "@agenteschat/tokens/skills";
 import { createRoute, z } from "@hono/zod-openapi";
 import { apiError, errorResponse } from "../../http/errors";
-import { listLocalSkills, localSkillZip } from "../../local-skills";
+import { deleteLocalSkill, listLocalSkills, localSkillZip } from "../../local-skills";
 import { githubAppOf } from "../github-app";
 import {
   type AppDeps,
@@ -401,6 +401,33 @@ export function skillRoutes(deps: AppDeps) {
 
   app.openapi(
     createRoute({
+      method: "delete",
+      path: "/organizations/{orgId}/local-skills/{folder}",
+      tags,
+      security,
+      summary: "Delete a skill folder from this computer's personal skill library",
+      description:
+        "Desktop and native installs on this computer only. Deletes the selected direct child folder under `LOCAL_SKILLS_DIR`; an installed copy of the skill stays in the workspace.",
+      request: { params: OrgParams.extend({ folder: z.string().min(1).max(255) }) },
+      responses: {
+        200: json(
+          z.object({
+            folder: z.string(),
+            name: z.string(),
+          }),
+        ),
+        ...errors,
+      },
+    }),
+    async (c) => {
+      const { orgId, folder } = c.req.valid("param");
+      await requirePermission(db, c.get("user").id, orgId, "manage_agents");
+      return c.json(deleteLocalSkill(deps.config, folder), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
       method: "post",
       path: "/organizations/{orgId}/local-skills/import",
       tags,
@@ -454,6 +481,7 @@ export function skillRoutes(deps: AppDeps) {
           const result = await importSkillsZip(skills(), actor, orgId, localSkillZip(deps.config, entry), {
             forAgentId: input.forAgentId,
             personal: input.personal,
+            localFolder: entry.folder,
           });
           if ("choices" in result) throw new ValidationError("The skill folder holds more than one skill");
           installed.push(result);

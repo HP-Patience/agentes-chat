@@ -474,6 +474,7 @@ describe("agents installing and updating skills", () => {
     const [skill] = await f.db.select().from(schema.skills).where(eq(schema.skills.orgId, f.org.id));
     if (!skill) throw new Error("nothing installed");
     expect(skill.name).toBe("deploy");
+    expect(skill.metadata).toMatchObject({ localFolder: "deploy" });
     const on = await f.db
       .select()
       .from(schema.agentSkills)
