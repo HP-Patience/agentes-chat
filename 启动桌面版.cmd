@@ -13,6 +13,7 @@ if not exist "%APP_ROOT%\current" (
 set /p VERSION=<"%APP_ROOT%\current"
 set "APP=%APP_ROOT%\%VERSION%"
 set "NATIVE=%APP%\server\native.js"
+set "RUNNER_WEB=%APP%\web\runner\agentes-runner.mjs"
 
 if not exist "%RUNNER%" (
   echo Missing server runner: "%RUNNER%"
@@ -33,6 +34,12 @@ if errorlevel 1 (
     echo The desktop server did not start within 30 seconds.
     pause
     exit /b 1
+  )
+)
+
+if exist "%RUNNER_WEB%" (
+  for /d %%D in ("%USERPROFILE%\.agentes-runner\orgs\*") do (
+    start "" powershell.exe -NoProfile -WindowStyle Hidden -Command "& '%RUNNER%' '%RUNNER_WEB%' start --home '%%~fD'"
   )
 )
 
