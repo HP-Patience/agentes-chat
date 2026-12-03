@@ -1654,6 +1654,12 @@ export function createHttpApi(options: TransportOptions = {}): HttpApi {
             json: { skills },
           })
         ).skills,
+      removeForAgent: async (orgId, agentId, skillId) =>
+        (
+          await request<{ skills: AgentSkill[] }>(`${org(orgId)}/agents/${enc(agentId)}/skills/${enc(skillId)}`, {
+            method: "DELETE",
+          })
+        ).skills,
       learned: async (orgId, agentId) =>
         (await request<{ skills: LearnedSkill[] }>(`${org(orgId)}/agents/${enc(agentId)}/learned-skills`)).skills,
       revert: (orgId, id) => request<SkillDetail>(`${org(orgId)}/skills/${enc(id)}/revert`, { json: {} }),

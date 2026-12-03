@@ -5,6 +5,7 @@ import { and, eq, schema } from "@agenteschat/db";
 import type { ModelRequest } from "@agenteschat/providers";
 import { systemText } from "@agenteschat/providers";
 import {
+  agentSkillList,
   createApiKeyConnection,
   createOrganization,
   deleteSkill,
@@ -28,6 +29,7 @@ import {
   postPersonMessage,
   RIGHT_HAND,
   reimportSkill,
+  removeAgentSkill,
   revokeConnection,
   SKILL_LIMITS,
   type SkillDetail,
@@ -1276,6 +1278,24 @@ describe("runtime", () => {
     await expect(
       setAgentSkills(f.db, f.owner.id, f.org.id, f.agent.id, [{ skillId: crypto.randomUUID(), enabled: true }]),
     ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  test("an agent's skill pauses in place, and removing it keeps the skill and its files", async () => {
+    f = await setup();
+    const skill = await importSkillZip(skillDeps(), f.owner.id, f.org.id, zip({ "SKILL.md": SKILL_MD }));
+    await setAgentSkills(f.db, f.owner.id, f.org.id, f.agent.id, [{ skillId: skill.id, enabled: true }]);
+
+    await setAgentSkills(f.db, f.owner.id, f.org.id, f.agent.id, [{ skillId: skill.id, enabled: false }]);
+    expect((await agentSkillList(f.db, f.owner.id, f.org.id, f.agent.id)).find((s) => s.id === skill.id)).toMatchObject(
+      {
+        assigned: true,
+        enabled: false,
+      },
+    );
+
+    const remaining = await removeAgentSkill(f.db, f.owner.id, f.org.id, f.agent.id, skill.id);
+    expect(remaining.find((s) => s.id === skill.id)).toMatchObject({ assigned: false, enabled: false });
+    expect(await getSkill(f.db, f.owner.id, f.org.id, skill.id)).toMatchObject({ name: skill.name });
   });
 });
 

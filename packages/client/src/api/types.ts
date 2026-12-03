@@ -5634,6 +5634,8 @@ export type SkillVia = "github_app" | "github";
 /** `GET …/agents/{id}/skills`: every skill of the library, with whether this agent has it. */
 export interface AgentSkill extends Skill {
   enabled: boolean;
+  /** The agent has it, whether it is on or paused (older servers only list the ones that are on). */
+  assigned?: boolean;
   /** How many times this agent loaded it in the last 7 days (older servers leave it out). */
   agentWeekUses?: number;
   agentLastUsedAt?: string | null;

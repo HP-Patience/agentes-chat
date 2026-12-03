@@ -1041,15 +1041,37 @@ describe("agent skills", () => {
     expect(knows()).toEqual(["Revisão de PR", "Atendimento"]);
     expect(card().querySelector(".sk-arows--offer")).toBeNull();
 
-    // Taken away from its "…", and Undo gives it back.
-    const first = card().querySelector(".sk-arow") as HTMLElement;
-    await fromMenu(first, "Tirar da Ada");
+    // Its switch pauses it without taking it off the agent's list.
+    const first = [...card().querySelectorAll(".sk-arow")].find((row) =>
+      row.textContent?.includes("Revisão de PR"),
+    ) as HTMLElement;
+    await click(within(first).getByRole("switch", { name: "Usar a skill Revisão de PR" }));
+    await settle(4);
     expect(calls(state, "skills.setForAgent").at(-1)).toEqual([ADA_ID, [{ skillId: review.id, enabled: false }]]);
+    expect(knows()).toEqual(["Revisão de PR", "Atendimento"]);
+    const paused = [...card().querySelectorAll(".sk-arow")].find((row) =>
+      row.textContent?.includes("Revisão de PR"),
+    ) as HTMLElement;
+    expect(paused.textContent).toContain("Pausada");
+    await click(within(paused).getByRole("switch", { name: "Usar a skill Revisão de PR" }));
+    expect(calls(state, "skills.setForAgent").at(-1)).toEqual([ADA_ID, [{ skillId: review.id, enabled: true }]]);
+
+    // Its "…" removes it from the agent, and Undo installs it back.
+    await fromMenu(first, "Tirar da Ada");
+    expect(calls(state, "skills.removeForAgent").at(-1)).toEqual([ADA_ID, review.id]);
     expect(knows()).toEqual(["Atendimento"]);
     const toast = screen().getByText("A Ada não sabe mais Revisão de PR.").closest(".ac-toast") as HTMLElement;
     await click(within(toast).getByRole("button", { name: "Desfazer" }));
     await settle(6);
     expect(calls(state, "skills.setForAgent").at(-1)).toEqual([ADA_ID, [{ skillId: review.id, enabled: true }]]);
+    expect(knows()).toContain("Revisão de PR");
+
+    // Again, this time through the menu.
+    const again = [...card().querySelectorAll(".sk-arow")].find((row) =>
+      row.textContent?.includes("Revisão de PR"),
+    ) as HTMLElement;
+    await fromMenu(again, "Tirar da Ada");
+    expect(knows()).toEqual(["Atendimento"]);
 
     await click(within(card()).getByRole("switch", { name: "Aprende sozinha" }));
     await settle(4);

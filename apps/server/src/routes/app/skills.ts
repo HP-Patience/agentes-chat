@@ -22,6 +22,7 @@ import {
   parseSkillMarkdown,
   proposeSkillRewrite,
   publishAgentsChanged,
+  removeAgentSkill,
   reopenSkillUpdate,
   requirePermission,
   restoreSkill,
@@ -1112,6 +1113,7 @@ export function skillRoutes(deps: AppDeps) {
   const AgentParams = OrgParams.extend({ agentId: z.uuid() });
   const AgentSkill = Skill.extend({
     enabled: z.boolean(),
+    assigned: z.boolean().openapi({ description: "The agent has it, whether it is on or paused." }),
     agentWeekUses: z.number().openapi({ description: "How many times this agent loaded it in the last 7 days." }),
     agentLastUsedAt: z.string().nullable().openapi({ description: "When this agent last loaded it." }),
   });
@@ -1227,6 +1229,23 @@ export function skillRoutes(deps: AppDeps) {
     async (c) => {
       const { orgId, agentId } = c.req.valid("param");
       const list = await setAgentSkills(db, c.get("user").id, orgId, agentId, c.req.valid("json").skills);
+      return c.json({ skills: list }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/organizations/{orgId}/agents/{agentId}/skills/{skillId}",
+      tags,
+      security,
+      summary: "Remove a skill from an agent, keeping the skill and its source files",
+      request: { params: AgentParams.extend({ skillId: z.uuid() }) },
+      responses: { 200: json(z.object({ skills: z.array(AgentSkill) })), ...errors },
+    }),
+    async (c) => {
+      const { orgId, agentId, skillId } = c.req.valid("param");
+      const list = await removeAgentSkill(db, c.get("user").id, orgId, agentId, skillId);
       return c.json({ skills: list }, 200);
     },
   );

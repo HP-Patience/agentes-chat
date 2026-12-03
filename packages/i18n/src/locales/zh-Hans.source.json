@@ -27375,6 +27375,15 @@
   "skills.agentTab.open": {
     "value": "Open the skill"
   },
+  "skills.agentTab.toggle": {
+    "value": "Use {{skill}}"
+  },
+  "skills.agentTab.paused": {
+    "value": "Paused"
+  },
+  "skills.agentTab.pausedToast": {
+    "value": "{{skill}} paused."
+  },
   "skills.agentTab.takeAway": {
     "value": "Take away from {{name}}"
   },

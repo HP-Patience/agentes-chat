@@ -41,13 +41,14 @@ export function SkillsCard() {
   const learns = useAgentLearnsSkills(org.id, agent.id);
   const setLearns = useSetAgentLearnsSkills(org.id, agent.id);
   const action = useSkillAction(org.id);
+  const attached = (s: AgentSkill) => s.assigned ?? s.enabled;
   const mine = (skills.data ?? [])
-    .filter((s) => s.enabled)
+    .filter(attached)
     .sort((a, b) => (b.agentWeekUses ?? 0) - (a.agentWeekUses ?? 0) || skillTitle(a).localeCompare(skillTitle(b)));
   const byId = new Map((library.data ?? []).map((s) => [s.id, s]));
   const offers = (suggestions.data ?? []).flatMap((o) => {
     const s = byId.get(o.skillId);
-    return s && !mine.some((m) => m.id === s.id) ? [{ skill: s, why: o.why }] : [];
+    return s && !(skills.data ?? []).some((m) => m.id === s.id && attached(m)) ? [{ skill: s, why: o.why }] : [];
   });
   const nameOf = (id: string) => dir.agentById.get(id)?.name ?? t("channel.unknownAgent");
 
@@ -58,11 +59,22 @@ export function SkillsCard() {
         onSuccess: () => {
           if (!undoable) return;
           toast.show(
-            t(on ? "skills.page.taught" : "skills.agentTab.removed", { skill: skillTitle(s), ...g }),
+            t(on ? "skills.page.taught" : "skills.agentTab.pausedToast", { skill: skillTitle(s), ...g }),
             "success",
             { label: t("skills.undo"), run: () => set(s, !on, false) },
           );
         },
+      },
+    );
+  const remove = (s: Skill) =>
+    action.mutate(
+      { type: "detach", agentId: agent.id, skillId: s.id },
+      {
+        onSuccess: () =>
+          toast.show(t("skills.agentTab.removed", { skill: skillTitle(s), ...g }), "success", {
+            label: t("skills.undo"),
+            run: () => set(s, true, false),
+          }),
       },
     );
   const teach = () => void navigate({ to: "/org/$orgId/skills", params: { orgId: org.id }, search: { for: agent.id } });
@@ -133,8 +145,15 @@ export function SkillsCard() {
               s,
               <>
                 <span className="sk-state" data-s="muted">
-                  {usage(s)}
+                  {s.enabled ? usage(s) : t("skills.agentTab.paused")}
                 </span>
+                <Switch
+                  id={`sk-on-${s.id}`}
+                  checked={s.enabled}
+                  disabled={!editable || action.isPending}
+                  aria-label={t("skills.agentTab.toggle", { skill: skillTitle(s) })}
+                  onCheckedChange={(on) => set(s, on)}
+                />
                 <Menu
                   align="end"
                   label={t("agent.moreActions")}
@@ -151,7 +170,7 @@ export function SkillsCard() {
                     {t("skills.agentTab.open")}
                   </MenuItem>
                   {editable && (
-                    <MenuItem icon="close" onSelect={() => set(s, false)}>
+                    <MenuItem icon="close" onSelect={() => remove(s)}>
                       {t("skills.agentTab.takeAway", g)}
                     </MenuItem>
                   )}

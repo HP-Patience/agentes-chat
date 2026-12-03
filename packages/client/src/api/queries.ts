@@ -7049,7 +7049,8 @@ type SkillChange =
   | { type: "restore"; id: string }
   | { type: "updateFromSource" | "approveUpdate" | "dismissUpdate" | "reopenUpdate" | "undoUpdate"; id: string }
   | { type: "settings"; settings: SkillSettings }
-  | { type: "assign"; agentId: string; skills: { skillId: string; enabled: boolean }[] };
+  | { type: "assign"; agentId: string; skills: { skillId: string; enabled: boolean }[] }
+  | { type: "detach"; agentId: string; skillId: string };
 
 /** `silent`: the screen says every refusal itself (Instalar skill), so the app's own error toast stays out. */
 export function useSkillAction(orgId: string, { silent = false } = {}) {
@@ -7086,6 +7087,8 @@ export function useSkillAction(orgId: string, { silent = false } = {}) {
           return api.skills.remove(orgId, action.id);
         case "assign":
           return api.skills.setForAgent(orgId, action.agentId, action.skills);
+        case "detach":
+          return api.skills.removeForAgent(orgId, action.agentId, action.skillId);
         case "revert":
           return api.skills.revert?.(orgId, action.id) ?? Promise.resolve();
         case "restore":
@@ -7122,21 +7125,29 @@ export function useSkillAction(orgId: string, { silent = false } = {}) {
         return [edit<SkillSettings>(keys.skillSettings(orgId), () => settings)];
       }
       if (action.type === "remove") return [edit<Skill[]>(keys.skills(orgId), without<Skill>(action.id))];
+      if (action.type === "detach") {
+        return [
+          edit<AgentSkill[]>(keys.agentSkills(orgId, action.agentId), (list) =>
+            list.map((x) => (x.id === action.skillId ? { ...x, enabled: false, assigned: false } : x)),
+          ),
+        ];
+      }
       if (action.type !== "assign") return [];
       const on = new Map(action.skills.map((x) => [x.skillId, x.enabled]));
       return [
         edit<AgentSkill[]>(keys.agentSkills(orgId, action.agentId), (list) =>
-          list.map((x) => (on.has(x.id) ? { ...x, enabled: on.get(x.id) ?? x.enabled } : x)),
+          list.map((x) => (on.has(x.id) ? { ...x, enabled: on.get(x.id) ?? x.enabled, assigned: true } : x)),
         ),
       ];
     }),
     onSuccess: (result, action) => {
-      if (action.type === "assign") qc.setQueryData(keys.agentSkills(orgId, action.agentId), result as AgentSkill[]);
+      if (action.type === "assign" || action.type === "detach")
+        qc.setQueryData(keys.agentSkills(orgId, action.agentId), result as AgentSkill[]);
     },
     // The library and every agent's lists (`keys.skills` is their prefix). A change already shown doesn't wait for it.
     onSettled: (_r, _e, action) => {
       const read = qc.invalidateQueries({ queryKey: keys.skills(orgId) });
-      return ["assign", "settings", "remove", "update"].includes(action.type) ? undefined : read;
+      return ["assign", "detach", "settings", "remove", "update"].includes(action.type) ? undefined : read;
     },
   });
 }

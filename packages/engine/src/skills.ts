@@ -2231,8 +2231,9 @@ export async function agentMadeSkills(db: Database, actorId: string, orgId: stri
 }
 
 /**
- * The skills the actor sees with whether this agent has each one on, and someone else's personal skill while it is on
- * for this agent (name and person only), so who edits the agent (`editsAgent`) can turn it off.
+ * The skills the actor sees with whether this agent has each one and whether it is on, and someone else's personal
+ * skill while it is attached to this agent (name and person only), so who edits the agent (`editsAgent`) can turn it
+ * off or remove it.
  */
 export async function agentSkillList(db: Database, actorId: string, orgId: string, agentId: string) {
   const membership = await requirePermission(db, actorId, orgId, "read");
@@ -2251,6 +2252,7 @@ export async function agentSkillList(db: Database, actorId: string, orgId: strin
     .map((s) => ({
       ...s,
       enabled: on.get(s.id) ?? false,
+      assigned: on.has(s.id),
       agentWeekUses: used.get(s.id)?.week ?? 0,
       agentLastUsedAt: used.get(s.id)?.lastAt ?? null,
     }))
@@ -2300,6 +2302,30 @@ export async function setAgentSkills(
     target: { type: "agent", id: agentId },
     details: { skills: input },
   });
+  return agentSkillList(db, actorId, orgId, agentId);
+}
+
+/** Removes a skill from an agent without deleting the skill or its source files; installing it again attaches it anew. */
+export async function removeAgentSkill(db: Database, actorId: string, orgId: string, agentId: string, skillId: string) {
+  const membership = await requirePermission(db, actorId, orgId, "read");
+  const agent = await getAgent(db, orgId, agentId);
+  if (!agent) throw new NotFoundError("Agent not found");
+  if (!editsAgent(agent, actorId, membership)) {
+    throw new ForbiddenError("Only who can edit the agent removes its skills");
+  }
+  const [removed] = await db
+    .delete(agentSkills)
+    .where(and(eq(agentSkills.orgId, orgId), eq(agentSkills.agentId, agentId), eq(agentSkills.skillId, skillId)))
+    .returning({ skillId: agentSkills.skillId });
+  if (removed) {
+    await recordAudit(db, {
+      orgId,
+      actor: { type: "person", id: actorId },
+      action: "agent.skills_changed",
+      target: { type: "agent", id: agentId },
+      details: { skills: [{ skillId, enabled: false }], removed: true },
+    });
+  }
   return agentSkillList(db, actorId, orgId, agentId);
 }
 

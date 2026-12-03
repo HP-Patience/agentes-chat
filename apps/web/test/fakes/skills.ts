@@ -3,7 +3,7 @@
  * - `GET/POST …/skills`, `POST …/skills/import { url } | { url, paths } | { zipBase64 }`,
  *   `GET/PATCH/DELETE …/skills/{id}`, `POST …/skills/{id}/reimport`,
  *   `POST …/skills/{id}/update[/approve|/dismiss|/reopen|/undo]`
- * - `GET/PUT …/agents/{id}/skills` → `{ skills: (Skill & { enabled })[] }`
+ * - `GET/PUT/DELETE …/agents/{id}/skills[/{skillId}]` → `{ skills: (Skill & { enabled, assigned })[] }`
  * A repository's root holds three skills to pick and one that can't be installed (`{ choices, skipped }`), and `list`
  * lists a folder's one skill. `acme/secret` is private and no connection reaches it; `contoso/skills` is private and the
  * workspace's GitHub connection reads it (`github()`: that connection, none or one GitHub refuses). Scripts are listed
@@ -37,7 +37,7 @@ export function createFakeSkills(
   log: (method: string, ...args: unknown[]) => void,
   github: () => "none" | "refused" | "ok" = () => "none",
 ): ApiClient["skills"] {
-  const assigned = new Map<string, Set<string>>();
+  const assigned = new Map<string, Map<string, boolean>>();
   /** Names of skills removed here: a pick named like one replaces it, as the server says. */
   const removed = new Set<string>();
   /** A waiting update a person chose, as it was: Desfazer makes it wait again. */
@@ -127,7 +127,7 @@ export function createFakeSkills(
     });
     const first = agents[0];
     if (first) {
-      assigned.set(first.id, new Set([review]));
+      assigned.set(first.id, new Map([[review, true]]));
       weekUses.set(review, new Map([[first.id, 12]]));
       weekUses.set(care, new Map([[first.id, 3]]));
       // Its last uses: one asked in #eng, one in a conversation the viewer isn't in.
@@ -155,7 +155,7 @@ export function createFakeSkills(
   };
   /** The agents with it on, in the workspace's order. */
   const holders = async (orgId: string, id: string) =>
-    (await ctx.lookup.agents(orgId)).filter((a) => assigned.get(a.id)?.has(id)).map((a) => a.id);
+    (await ctx.lookup.agents(orgId)).filter((a) => assigned.get(a.id)?.get(id) === true).map((a) => a.id);
   const weekOf = (id: string) => [...(weekUses.get(id)?.values() ?? [])].reduce((n, x) => n + x, 0);
   /** A line of a skill's history done here. */
   const remember = async (id: string, e: Pick<SkillEvent, "kind" | "words" | "before" | "after">, person = true) => {
@@ -250,7 +250,8 @@ export function createFakeSkills(
   const forAgent = async (orgId: string, agentId: string) =>
     (await store(orgId)).map(({ body: _b, files: _f, ...s }) => ({
       ...clone(s),
-      enabled: assigned.get(agentId)?.has(s.id) ?? false,
+      enabled: assigned.get(agentId)?.get(s.id) ?? false,
+      assigned: assigned.get(agentId)?.has(s.id) ?? false,
       agentWeekUses: weekUses.get(s.id)?.get(agentId) ?? 0,
     }));
   return {
@@ -518,7 +519,7 @@ export function createFakeSkills(
       const gone = list[i];
       if (gone) removed.add(gone.name);
       if (i >= 0) list.splice(i, 1);
-      for (const set of assigned.values()) set.delete(id);
+      for (const map of assigned.values()) map.delete(id);
     },
     settings: async (orgId) => ({ agentsImprove: settingsOf.get(orgId) ?? true }),
     saveSettings: async (orgId, input) => {
@@ -558,7 +559,7 @@ export function createFakeSkills(
         defaultForNewAgents: defaultForNewAgents ?? false,
         files: [{ path: "SKILL.md", size: draft.body.length, mime: "text/markdown", status: "stored" }],
       });
-      for (const agentId of agentIds) assigned.set(agentId, new Set(assigned.get(agentId)).add(made.id));
+      for (const agentId of agentIds) assigned.set(agentId, new Map(assigned.get(agentId)).set(made.id, true));
       return detail(orgId, made.id);
     },
     // Lodi's proposal adds the asked words as a last step; nothing changes until it is saved.
@@ -606,8 +607,15 @@ export function createFakeSkills(
     setForAgent: async (orgId, agentId, skills) => {
       log("skills.setForAgent", orgId, agentId, skills);
       // As the server: only the skills listed change.
-      const on = new Set(assigned.get(agentId));
-      for (const s of skills) on[s.enabled ? "add" : "delete"](s.skillId);
+      const on = new Map(assigned.get(agentId));
+      for (const s of skills) on.set(s.skillId, s.enabled);
+      assigned.set(agentId, on);
+      return forAgent(orgId, agentId);
+    },
+    removeForAgent: async (orgId, agentId, skillId) => {
+      log("skills.removeForAgent", orgId, agentId, skillId);
+      const on = new Map(assigned.get(agentId));
+      on.delete(skillId);
       assigned.set(agentId, on);
       return forAgent(orgId, agentId);
     },

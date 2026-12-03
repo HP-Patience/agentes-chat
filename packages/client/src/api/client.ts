@@ -1568,9 +1568,11 @@ export interface ApiClient {
     /** Fetch the link again (`url` skills). */
     reimport(orgId: string, id: string): Promise<SkillDetail>;
     remove(orgId: string, id: string): Promise<void>;
-    /** Every library skill with `enabled` for this agent. */
+    /** Every library skill with `enabled` and `assigned` for this agent. */
     forAgent(orgId: string, agentId: string): Promise<AgentSkill[]>;
     setForAgent(orgId: string, agentId: string, skills: { skillId: string; enabled: boolean }[]): Promise<AgentSkill[]>;
+    /** Remove it from this agent; the skill and its source files stay. */
+    removeForAgent(orgId: string, agentId: string, skillId: string): Promise<AgentSkill[]>;
     /** Skills the agent made from its own how-tos, archived ones too (older servers: absent). */
     learned?(orgId: string, agentId: string): Promise<LearnedSkill[]>;
     /** Undo the agent's last change to its own skill. */

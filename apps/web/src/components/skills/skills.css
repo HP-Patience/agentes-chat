@@ -760,7 +760,7 @@ html:not([data-pointer]) .sk-line__open:focus-visible {
 .sk-arow > .ac-mediarow__end {
   height: auto;
 }
-.sk-arow > .ac-mediarow__end > :is(.sk-state, .ac-btn, button) {
+.sk-arow > .ac-mediarow__end > :is(.sk-state, .ac-switch, .ac-btn, button) {
   position: relative;
   z-index: 1;
 }
