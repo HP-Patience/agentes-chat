@@ -7041,6 +7041,7 @@ type SkillChange =
       upload?: UploadOptions;
     }
   | { type: "importLocal"; folders: string[]; forAgentId?: string; personal?: boolean }
+  | { type: "deleteLocal"; folder: string }
   | { type: "create"; input: SkillInput }
   | { type: "update"; id: string; patch: SkillPatch }
   | { type: "reimport"; id: string }
@@ -7077,6 +7078,8 @@ export function useSkillAction(orgId: string, { silent = false } = {}) {
           );
         case "importLocal":
           return api.skills.importLocal(orgId, action.folders, action.forAgentId, action.personal);
+        case "deleteLocal":
+          return api.skills.deleteLocal?.(orgId, action.folder) ?? Promise.reject(new Error("Not available"));
         case "create":
           return api.skills.create(orgId, action.input);
         case "update":
@@ -7146,6 +7149,7 @@ export function useSkillAction(orgId: string, { silent = false } = {}) {
     },
     // The library and every agent's lists (`keys.skills` is their prefix). A change already shown doesn't wait for it.
     onSettled: (_r, _e, action) => {
+      if (action.type === "deleteLocal") return qc.invalidateQueries({ queryKey: keys.localSkills(orgId) });
       const read = qc.invalidateQueries({ queryKey: keys.skills(orgId) });
       return ["assign", "detach", "settings", "remove", "update"].includes(action.type) ? undefined : read;
     },

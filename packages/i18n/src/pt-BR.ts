@@ -11807,6 +11807,11 @@ export const ptBR = {
       paused: "Pausada",
       pausedToast: "{{skill}} pausada.",
       takeAway: "Tirar do {{name}}",
+      deleteLocal: "Excluir skill local",
+      deleteLocalTitle: "Excluir a skill local {{skill}}?",
+      deleteLocalText:
+        "Isto apaga permanentemente a pasta {{folder}} deste computador. A skill instalada continua no workspace.",
+      deleteLocalDone: "Skill local {{skill}} excluída.",
       takeAway_female: "Tirar da {{name}}",
       removed: "O {{name}} não sabe mais {{skill}}.",
       removed_female: "A {{name}} não sabe mais {{skill}}.",

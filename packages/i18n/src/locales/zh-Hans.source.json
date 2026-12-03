@@ -27387,6 +27387,18 @@
   "skills.agentTab.takeAway": {
     "value": "Take away from {{name}}"
   },
+  "skills.agentTab.deleteLocal": {
+    "value": "Delete local skill"
+  },
+  "skills.agentTab.deleteLocalTitle": {
+    "value": "Delete the local skill {{skill}}?"
+  },
+  "skills.agentTab.deleteLocalText": {
+    "value": "This permanently deletes the {{folder}} folder from this computer. The installed skill stays in the workspace."
+  },
+  "skills.agentTab.deleteLocalDone": {
+    "value": "Local skill {{skill}} deleted."
+  },
   "skills.agentTab.removed": {
     "value": "{{name}} doesn't know {{skill}} anymore."
   },

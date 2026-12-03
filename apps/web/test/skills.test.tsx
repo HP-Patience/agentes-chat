@@ -1084,6 +1084,32 @@ describe("agent skills", () => {
     expect(router.state.location.search).toEqual({ for: ADA_ID });
   });
 
+  test("a local skill has its own deletion action, confirmed in a dialog", async () => {
+    const { state, api } = await seeded();
+    const { skills: installed } = await api.skills.importLocal(ORG_ID, ["review"], ADA_ID);
+    const [local] = installed;
+    if (!local) throw new Error("nothing installed");
+    await api.skills.setForAgent(ORG_ID, ADA_ID, [{ skillId: local.id, enabled: true }]);
+    await renderApp(`/org/${ORG_ID}/agents/${ADA_ID}?tab=skills`, { api });
+    await settle(8);
+
+    const card = screen().getByRole("region", { name: "O que a Ada sabe fazer" });
+    const row = [...card.querySelectorAll(".sk-arow")].find((item) =>
+      item.textContent?.includes("review"),
+    ) as HTMLElement;
+    const menu = await openMenu(within(row).getByRole("button", { name: "Mais ações" }));
+    expect(within(menu).getByRole("menuitem", { name: "Excluir skill local" })).toBeTruthy();
+    await click(within(menu).getByRole("menuitem", { name: "Excluir skill local" }));
+
+    const dialog = screen().getByRole("dialog", { name: "Excluir a skill local review?" });
+    expect(dialog.textContent).toContain("Isto apaga permanentemente a pasta review deste computador.");
+    expect(calls(state, "skills.deleteLocal")).toEqual([]);
+    await click(within(dialog).getByRole("button", { name: "Excluir skill local" }));
+    await settle(6);
+    expect(calls(state, "skills.deleteLocal").at(-1)).toEqual(["review"]);
+    expect(screen().getByText("Skill local review excluída.")).toBeTruthy();
+  });
+
   test("Skills for one agent: what it already knows, and Ensinar for the rest", async () => {
     const { state, api, weekly } = await seeded();
     await page(`?for=${ADA_ID}`, state, api);

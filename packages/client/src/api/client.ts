@@ -221,6 +221,7 @@ import type {
   JoinRequest,
   LearnedSkill,
   LiveActivityInput,
+  LocalSkillDeleteResult,
   LocalSkillInstallResult,
   LocalSkills,
   LocalSpeech,
@@ -1536,6 +1537,8 @@ export interface ApiClient {
       forAgentId?: string,
       personal?: boolean,
     ): Promise<LocalSkillInstallResult>;
+    /** Delete one folder from this computer's personal library; installed skills stay (older servers: absent). */
+    deleteLocal?(orgId: string, folder: string): Promise<LocalSkillDeleteResult>;
     /** Installs the skills picked among a link's choices (their `path`), on for `forAgentId` as `import` does. */
     importPicked(
       orgId: string,

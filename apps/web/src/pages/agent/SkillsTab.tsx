@@ -1,16 +1,17 @@
-import type { AgentSkill, Skill } from "@agenteschat/client";
+import type { AgentSkill, LocalSkill, Skill } from "@agenteschat/client";
 import {
   useAgentLearnsSkills,
   useAgentSkills,
+  useLocalSkills,
   useSetAgentLearnsSkills,
   useSkillAction,
   useSkillSuggestions,
   useSkills,
 } from "@agenteschat/client";
 import { relativeTime } from "@agenteschat/client/lib/format";
-import { Button, Card, EmptyState, GroupHeading, Menu, MenuItem, Switch } from "@agenteschat/ui";
+import { Button, Card, Dialog, DialogFooter, EmptyState, GroupHeading, Menu, MenuItem, Switch } from "@agenteschat/ui";
 import { Link, useNavigate } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LoadingList } from "@/components/Loading";
 import { useOrg } from "@/components/org-context";
@@ -37,6 +38,8 @@ export function SkillsCard() {
   const editable = can("skills");
   const skills = useAgentSkills(org.id, agent.id);
   const library = useSkills(org.id);
+  const local = useLocalSkills(org.id);
+  const [deletingLocal, setDeletingLocal] = useState<LocalSkill | null>(null);
   const suggestions = useSkillSuggestions(org.id, agent.id, editable);
   const learns = useAgentLearnsSkills(org.id, agent.id);
   const setLearns = useSetAgentLearnsSkills(org.id, agent.id);
@@ -46,6 +49,11 @@ export function SkillsCard() {
     .filter(attached)
     .sort((a, b) => (b.agentWeekUses ?? 0) - (a.agentWeekUses ?? 0) || skillTitle(a).localeCompare(skillTitle(b)));
   const byId = new Map((library.data ?? []).map((s) => [s.id, s]));
+  const localEntryFor = (s: Skill) => {
+    const folder = typeof s.metadata.localFolder === "string" ? s.metadata.localFolder : null;
+    const entries = local.data?.skills ?? [];
+    return entries.find((entry) => entry.folder === folder) ?? entries.find((entry) => entry.name === skillTitle(s));
+  };
   const offers = (suggestions.data ?? []).flatMap((o) => {
     const s = byId.get(o.skillId);
     return s && !(skills.data ?? []).some((m) => m.id === s.id && attached(m)) ? [{ skill: s, why: o.why }] : [];
@@ -140,8 +148,9 @@ export function SkillsCard() {
         </EmptyState>
       ) : (
         <ul className="sk-arows" aria-label={t("skills.agentTab.title", g)}>
-          {mine.map((s) =>
-            row(
+          {mine.map((s) => {
+            const localEntry = localEntryFor(s);
+            return row(
               s,
               <>
                 <span className="sk-state" data-s="muted">
@@ -174,6 +183,11 @@ export function SkillsCard() {
                       {t("skills.agentTab.takeAway", g)}
                     </MenuItem>
                   )}
+                  {editable && localEntry && (
+                    <MenuItem icon="trash" danger onSelect={() => setDeletingLocal(localEntry)}>
+                      {t("skills.agentTab.deleteLocal")}
+                    </MenuItem>
+                  )}
                 </Menu>
               </>,
               skillLine(s),
@@ -184,8 +198,8 @@ export function SkillsCard() {
                 : s.origin === "agent" && s.ownerAgentId === agent.id
                   ? t("skills.agentTab.learnedHere", g)
                   : undefined,
-            ),
-          )}
+            );
+          })}
         </ul>
       )}
       {editable && offers.length > 0 && (
@@ -219,6 +233,38 @@ export function SkillsCard() {
           <small>{t("skills.agentTab.learnsHelp", g)}</small>
         </span>
       </div>
+      <Dialog
+        open={deletingLocal !== null}
+        onOpenChange={(open) => !open && setDeletingLocal(null)}
+        title={t("skills.agentTab.deleteLocalTitle", { skill: deletingLocal?.name ?? "" })}
+        description={t("skills.agentTab.deleteLocalText", { folder: deletingLocal?.folder ?? "" })}
+        closeLabel={t("common.close")}
+        width={460}
+      >
+        <DialogFooter>
+          <Button onClick={() => setDeletingLocal(null)}>{t("common.cancel")}</Button>
+          <Button
+            variant="danger"
+            disabled={!deletingLocal || action.isPending}
+            loading={action.isPending}
+            onClick={() => {
+              if (!deletingLocal) return;
+              const entry = deletingLocal;
+              action.mutate(
+                { type: "deleteLocal", folder: entry.folder },
+                {
+                  onSuccess: () => {
+                    setDeletingLocal(null);
+                    toast.show(t("skills.agentTab.deleteLocalDone", { skill: entry.name }));
+                  },
+                },
+              );
+            }}
+          >
+            {t("skills.agentTab.deleteLocal")}
+          </Button>
+        </DialogFooter>
+      </Dialog>
     </Card>
   );
 }

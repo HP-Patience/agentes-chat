@@ -165,6 +165,7 @@ import type {
   JoinClaim,
   JoinRequest,
   LearnedSkill,
+  LocalSkillDeleteResult,
   LocalSkillInstallResult,
   LocalSkills,
   LocalSpeech,
@@ -1641,6 +1642,8 @@ export function createHttpApi(options: TransportOptions = {}): HttpApi {
         request<LocalSkillInstallResult>(`${org(orgId)}/local-skills/import`, {
           json: { folders, ...(forAgentId ? { forAgentId } : {}), ...(personal ? { personal } : {}) },
         }),
+      deleteLocal: (orgId, folder) =>
+        request<LocalSkillDeleteResult>(`${org(orgId)}/local-skills/${enc(folder)}`, { method: "DELETE" }),
       update: (orgId, id, patch) =>
         request<SkillDetail>(`${org(orgId)}/skills/${enc(id)}`, { method: "PATCH", json: patch }),
       reimport: (orgId, id) => request<SkillDetail>(`${org(orgId)}/skills/${enc(id)}/reimport`, { json: {} }),

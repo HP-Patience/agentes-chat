@@ -5611,6 +5611,12 @@ export interface LocalSkillInstallResult {
   skipped: LocalSkillSkipped[];
 }
 
+/** `DELETE …/local-skills/{folder}`: the local folder that was deleted. */
+export interface LocalSkillDeleteResult {
+  folder: string;
+  name: string;
+}
+
 /** A skill a GitHub link holds that can't be installed: its folder and the server's refusal. */
 export interface SkillSkipped {
   path: string;

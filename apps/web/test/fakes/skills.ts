@@ -38,6 +38,7 @@ export function createFakeSkills(
   github: () => "none" | "refused" | "ok" = () => "none",
 ): ApiClient["skills"] {
   const assigned = new Map<string, Map<string, boolean>>();
+  const localFolders = new Set(CHOICES.map((choice) => choice.name));
   /** Names of skills removed here: a pick named like one replaces it, as the server says. */
   const removed = new Set<string>();
   /** A waiting update a person chose, as it was: Desfazer makes it wait again. */
@@ -402,18 +403,25 @@ export function createFakeSkills(
       return {
         available: true,
         root: "C:\\Users\\celwyn\\.agents\\skills",
-        skills: CHOICES.map((choice) => ({
+        skills: CHOICES.filter((choice) => localFolders.has(choice.name)).map((choice) => ({
           folder: choice.name,
           name: choice.name,
           description: choice.description,
         })),
       };
     },
+    deleteLocal: async (orgId, folder) => {
+      log("skills.deleteLocal", orgId, folder);
+      const choice = CHOICES.find((entry) => entry.name === folder && localFolders.has(folder));
+      if (!choice) throw new MockNotFoundError("Skill local não encontrada.");
+      localFolders.delete(folder);
+      return { folder, name: choice.name };
+    },
     importLocal: async (orgId, folders, forAgentId, personal) => {
       log("skills.importLocal", orgId, folders, ...(forAgentId ? [forAgentId] : []), ...(personal ? [personal] : []));
       const installed: SkillDetail[] = [];
       for (const folder of folders) {
-        const choice = CHOICES.find((c) => c.name === folder);
+        const choice = CHOICES.find((c) => c.name === folder && localFolders.has(folder));
         if (!choice) throw new MockNotFoundError("Skill não encontrada.");
         installed.push(
           await make(orgId, {

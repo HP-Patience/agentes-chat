@@ -11842,6 +11842,11 @@ export const en = {
       paused: "Paused",
       pausedToast: "{{skill}} paused.",
       takeAway: "Take away from {{name}}",
+      deleteLocal: "Delete local skill",
+      deleteLocalTitle: "Delete the local skill {{skill}}?",
+      deleteLocalText:
+        "This permanently deletes the {{folder}} folder from this computer. The installed skill stays in the workspace.",
+      deleteLocalDone: "Local skill {{skill}} deleted.",
       removed: "{{name}} doesn't know {{skill}} anymore.",
       learnedHere: "learned by it",
       couldLearn: "Could learn",
