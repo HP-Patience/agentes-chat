@@ -56,7 +56,7 @@ import {
 } from "@agenteschat/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApi } from "@/api/context";
 import { resourceName, useConnectedById, useSetLevels } from "@/components/AccessLevels";
@@ -91,6 +91,7 @@ import {
   thisMonth,
   type Viewer,
 } from "@/lib/agent-edit";
+import { fittedTabs } from "@/lib/fitted-tabs";
 import { fullLook, lookOf } from "@/lib/look";
 import { handleAfterRename, handleProblemText, readBudget, takenHandles, workspaceBudgetText } from "@/lib/new-agent";
 import { agentPanelSearch } from "@/lib/open-param";
@@ -116,11 +117,13 @@ import { type WorkDialog, WorkDialogs } from "./agent/Work";
 const sortIds = (ids: string[]) => [...ids].sort();
 
 /**
- * The tabs always in the bar; the rest live in its "More" menu, and the one open from there shows in the bar. A
- * personal workspace's bar (ADR 0159 §3) is `PERSONAL_AGENT_TABS`, with Advanced instead of "More".
+ * A team's tabs stay on one line while they fit; only the ones that don't fit live in "More". The order is the bar's
+ * tabs followed by those that used to sit in More, so opening More adds its tabs after them. A personal workspace's
+ * bar (ADR 0159 §3) is `PERSONAL_AGENT_TABS`, with Advanced instead of "More".
  */
 const MAIN_TABS: AgentTab[] = ["overview", "instructions", "skills", "memory", "activity"];
 const MORE_TABS = AGENT_TABS.filter((id) => !MAIN_TABS.includes(id) && id !== "advanced");
+const TEAM_TABS = [...MAIN_TABS, ...MORE_TABS];
 const PERSONAL_TABS: readonly AgentTab[] = PERSONAL_AGENT_TABS;
 const RIGHT_HAND_TABS: readonly AgentTab[] = ["settings", "access", "skills", "memory"];
 const MORE_ICON: Partial<Record<AgentTab, IconName>> = {
@@ -241,6 +244,8 @@ function AgentProfile({
   const [saving, setSaving] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  /** The team tabs that fit in the bar, measured before paint; the rest show in More. */
+  const [shownTeamTabs, setShownTeamTabs] = useState<AgentTab[]>([...TEAM_TABS]);
   /** The dialog of the sentence under the name that is open (who thinks, where it works, the browser). */
   const [work, setWork] = useState<WorkDialog | null>(null);
   // The screen "Quem pensa" opens on again from the Connect it closed for ("Adicionar conta").
@@ -248,6 +253,7 @@ function AgentProfile({
   /** The repositories picker: open, with a repository to add ("Liberar"). */
   const [picking, setPicking] = useState<{ add?: string } | null>(null);
   const top = useRef<HTMLDivElement>(null);
+  const tabMeasures = useRef<HTMLDivElement>(null);
 
   /* ---------- What the server has ---------- */
 
@@ -784,8 +790,46 @@ function AgentProfile({
     );
   };
 
+  const hiddenTeamTabs = TEAM_TABS.filter((id) => !shownTeamTabs.includes(id));
   // Unsaved changes on a tab inside "More": its trigger counts them.
-  const moreChanges = changes.filter((c) => MORE_TABS.includes(c.tab) && c.tab !== view).length;
+  const moreChanges = changes.filter((c) => !shownTeamTabs.includes(c.tab) && c.tab !== view).length;
+
+  // Measure every team tab before paint, so a wide page shows them all and only a page too narrow for the last ones
+  // gives them a place in More.
+  useLayoutEffect(() => {
+    if (personal) return;
+    const bar = top.current;
+    const measures = tabMeasures.current;
+    if (!bar || !measures) return;
+    const measure = () => {
+      // The Tabs root renders a `display: contents` wrapper between this bar and its list, so the list is not a
+      // direct child. It comes before the hidden measuring strip, which makes the first match the real one.
+      const strip = bar.querySelector<HTMLElement>(".ac-tabs");
+      if (!strip) return;
+      const style = getComputedStyle(strip);
+      const available =
+        strip.getBoundingClientRect().width -
+        (Number.parseFloat(style.paddingLeft) || 0) -
+        (Number.parseFloat(style.paddingRight) || 0);
+      const widths = [...measures.querySelectorAll<HTMLElement>("[data-tab]")].map((el) => el.offsetWidth);
+      const more = measures.querySelector<HTMLElement>("[data-more]");
+      const next = fittedTabs(
+        TEAM_TABS,
+        widths,
+        more?.offsetWidth ?? 0,
+        Number.parseFloat(style.columnGap) || 0,
+        available,
+        view,
+      );
+      setShownTeamTabs((was) => (was.length === next.length && was.every((id, i) => id === next[i]) ? was : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    for (const part of measures.querySelectorAll(":scope > *")) observer.observe(part);
+    return () => observer.disconnect();
+  }, [personal, view]);
 
   const value: AgentEdit = {
     agent,
@@ -865,13 +909,13 @@ function AgentProfile({
               onValueChange={(next) => goTo(next)}
               items={(personal
                 ? [...PERSONAL_TABS, ...(PERSONAL_TABS.includes(view) ? [] : [view])]
-                : [...MAIN_TABS, ...(MORE_TABS.includes(view) ? [view] : [])]
+                : [...shownTeamTabs, ...(shownTeamTabs.includes(view) ? [] : [view])]
               ).map((id) => ({
                 value: id,
                 label: tabLabel(id),
               }))}
               after={
-                personal ? undefined : (
+                personal || !hiddenTeamTabs.length ? undefined : (
                   <Menu
                     align="end"
                     label={t("agentPage.tabs.more")}
@@ -891,11 +935,13 @@ function AgentProfile({
                       </button>
                     }
                   >
-                    {MORE_TABS.filter((id) => id !== view).map((id) => (
-                      <MenuItem key={id} icon={MORE_ICON[id]} onSelect={() => goTo(id)}>
-                        {tabLabel(id)}
-                      </MenuItem>
-                    ))}
+                    {hiddenTeamTabs
+                      .filter((id) => id !== view)
+                      .map((id) => (
+                        <MenuItem key={id} icon={MORE_ICON[id]} onSelect={() => goTo(id)}>
+                          {tabLabel(id)}
+                        </MenuItem>
+                      ))}
                   </Menu>
                 )
               }
@@ -931,6 +977,21 @@ function AgentProfile({
                 </div>
               </TabPanel>
             </Tabs>
+            {!personal && (
+              <div className="agp-tab-measure" ref={tabMeasures} aria-hidden="true">
+                <div className="ac-tabs">
+                  {TEAM_TABS.map((id) => (
+                    <button key={id} type="button" className="ac-tab" data-tab tabIndex={-1}>
+                      {tabLabel(id)}
+                    </button>
+                  ))}
+                  <button type="button" className="ac-tab agp-more" data-more tabIndex={-1}>
+                    {t("agentPage.tabs.more")}
+                    <Icon name="chevronDown" size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
           <SaveBar saving={saving} onSave={() => void save()} onDiscard={discard} onJump={(c) => goTo(c.tab, c.sec)} />
         </div>

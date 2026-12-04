@@ -11744,6 +11744,15 @@ html:not([data-pointer]) .agp-cell:focus-visible {
 .agp-tabs .agp-more .ac-icon:last-child {
   color: var(--faint);
 }
+.agp-tab-measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+.agp-tab-measure .ac-tabs {
+  width: max-content;
+  border: 0;
+}
 .agp-changed {
   display: inline-flex;
   align-items: center;

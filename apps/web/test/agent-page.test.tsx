@@ -73,36 +73,27 @@ const updates = (state: ReturnType<typeof seedState>) =>
   state.calls.filter((c) => c.method === "agents.update").map((c) => c.args[2]);
 
 describe("agent page: tabs and the URL", () => {
-  test("four tabs and More; the chosen one goes to ?tab=; a link opens a tab", async () => {
+  test("every tab when the bar has room; the chosen one goes to ?tab=; a link opens a tab", async () => {
     const { router } = await go();
     const tabs = screen().getByRole("tablist", { name: "Seções da Ada" });
     expect(
       within(tabs)
         .getAllByRole("tab")
         .map((t) => t.textContent),
-    ).toEqual(["Visão geral", "Instruções", "Skills", "Memória", "Atividade"]);
-    // The rest are in More; the one opened from there shows in the bar, and More keeps the others.
+    ).toEqual([
+      "Visão geral",
+      "Instruções",
+      "Skills",
+      "Memória",
+      "Atividade",
+      "Ferramentas e acesso",
+      "Arquivos",
+      "Uso",
+      "Configurações",
+    ]);
+    expect(within(tabs).queryByRole("button", { name: /^Mais/ })).toBeNull();
     await openTab(/^Uso/);
     expect(router.state.location.search).toMatchObject({ tab: "usage" });
-    expect(
-      within(screen().getByRole("tablist", { name: "Seções da Ada" }))
-        .getAllByRole("tab")
-        .map((t) => t.textContent),
-    ).toEqual(["Visão geral", "Instruções", "Skills", "Memória", "Atividade", "Uso"]);
-    await act(async () =>
-      fireEvent.pointerDown(
-        within(screen().getByRole("tablist", { name: "Seções da Ada" })).getByRole("button", { name: /^Mais/ }),
-        { button: 0, ctrlKey: false },
-      ),
-    );
-    await settle(2);
-    expect(
-      within(screen().getByRole("menu", { name: "Mais" }))
-        .getAllByRole("menuitem")
-        .map((m) => m.textContent),
-    ).toEqual(["Ferramentas e acesso", "Arquivos", "Configurações"]);
-    await act(async () => fireEvent.keyDown(screen().getByRole("menu", { name: "Mais" }), { key: "Escape" }));
-    await settle(2);
     expect(screen().getByRole("heading", { level: 1, name: "Ada" })).toBeTruthy();
     await openTab(/^Atividade/);
     expect(router.state.location.search).toMatchObject({ tab: "activity" });
@@ -120,6 +111,34 @@ describe("agent page: tabs and the URL", () => {
         .getAttribute("aria-selected"),
     ).toBe("true");
     expect(screen().getByRole("article", { name: "Atualizar as instruções da Ada" })).toBeTruthy();
+  });
+
+  test("only a bar too narrow for every tab uses More", async () => {
+    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
+    const rect = Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect");
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.matches(".agp-tab-measure [data-tab], .agp-tab-measure [data-more]")) return 72;
+        return width?.get?.call(this) ?? 0;
+      },
+    });
+    Object.defineProperty(Element.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value(this: Element) {
+        if (this.matches(".agp-tabs .ac-tabs")) return { ...new DOMRect(), width: 360 };
+        return rect?.value?.call(this) as DOMRect;
+      },
+    });
+    try {
+      await go();
+      const tabs = screen().getByRole("tablist", { name: "Seções da Ada" });
+      expect(within(tabs).getAllByRole("tab").length).toBeLessThan(9);
+      expect(within(tabs).getByRole("button", { name: /^Mais/ })).toBeTruthy();
+    } finally {
+      if (width) Object.defineProperty(HTMLElement.prototype, "offsetWidth", width);
+      if (rect) Object.defineProperty(Element.prototype, "getBoundingClientRect", rect);
+    }
   });
 
   test("the cover with its actions; the face on its edge with the name and @ beside it; Como trabalha in the overview", async () => {
