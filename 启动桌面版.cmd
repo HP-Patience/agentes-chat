@@ -13,6 +13,8 @@ if not exist "%APP_ROOT%\current" (
 set /p VERSION=<"%APP_ROOT%\current"
 set "APP=%APP_ROOT%\%VERSION%"
 set "NATIVE=%APP%\server\native.js"
+set "RUNNER_WEB=%APP%\web\runner\agentes-runner.mjs"
+set "BUN=%USERPROFILE%\.bun\bin\bun.exe"
 
 if not exist "%RUNNER%" (
   echo Missing server runner: "%RUNNER%"
@@ -36,8 +38,14 @@ if errorlevel 1 (
   )
 )
 
-for /d %%D in ("%USERPROFILE%\.agentes-runner\orgs\*") do (
-  start "" powershell.exe -NoProfile -WindowStyle Hidden -Command "& '%RUNNER%' start --home '%%~fD'"
+if exist "%BUN%" if exist "%RUNNER_WEB%" (
+  for /d %%D in ("%USERPROFILE%\.agentes-runner\orgs\*") do (
+    start "" powershell.exe -NoProfile -WindowStyle Hidden -Command "& '%BUN%' '%RUNNER_WEB%' start --home '%%~fD'"
+  )
+) else (
+  for /d %%D in ("%USERPROFILE%\.agentes-runner\orgs\*") do (
+    start "" powershell.exe -NoProfile -WindowStyle Hidden -Command "& '%RUNNER%' start --home '%%~fD'"
+  )
 )
 
 start "" "C:\Program Files\Google\Chrome\Application\chrome.exe" --user-data-dir="%LOCALAPPDATA%\agentes-webapp\profile" --app=http://127.0.0.1:4311/ --window-size=1440,900

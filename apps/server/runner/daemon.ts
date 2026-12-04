@@ -144,6 +144,7 @@ import {
   setEgressProxy,
   startEgressProxy,
   startEgressRelay,
+  systemProxyEnabled,
   writeEgressPolicy,
 } from "./egress-relay";
 import { EgressShare } from "./egress-share";
@@ -2328,7 +2329,11 @@ export class RunnerDaemon implements RequestObserver {
     this.borrowsLent = on;
     const server = this.config?.server;
     // A proxy the workspace chose (ADR 0262) runs the loopback proxy on any computer, borrowing or not.
-    if ((on || this.customProxy) && server && !hasOwnProxy(process.env, this.session?.network ?? this.config)) {
+    if (
+      (on || this.customProxy) &&
+      server &&
+      !hasOwnProxy(process.env, this.session?.network ?? this.config, systemProxyEnabled())
+    ) {
       this.egressProxy ??= startEgressProxy({
         home: this.opts.home,
         dial: (streamId, target) =>

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import type { EventEmitter } from "node:events";
@@ -285,9 +286,38 @@ export const egressProxyState = () => lentProxy;
  * `networkLauncher` namespace, whose 127.0.0.1 never reaches this proxy, or a `networkMark` route root's dial would
  * skip): theirs wins, and agents get nothing from us.
  */
-export const hasOwnProxy = (env: NodeJS.ProcessEnv = process.env, network?: NetworkConfig | null) =>
+export const hasOwnProxy = (
+  env: NodeJS.ProcessEnv = process.env,
+  network?: NetworkConfig | null,
+  systemProxy = false,
+) =>
   Boolean(network?.networkLauncher || network?.networkMark) ||
+  systemProxy ||
   ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"].some((k) => env[k]);
+
+/**
+ * Whether Windows sends this user's traffic through a system proxy (manual or PAC). Chrome follows it already; adding
+ * the borrowing computer's SOCKS proxy would replace it and make every page fail when no computer lends internet.
+ */
+export function systemProxyEnabled(
+  platform: string = process.platform,
+  read: () => string = () =>
+    execFileSync("reg.exe", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"], {
+      encoding: "utf8",
+      windowsHide: true,
+    }),
+): boolean {
+  if (platform !== "win32") return false;
+  try {
+    const settings = read();
+    if (/^\s*AutoConfigURL\s+REG_SZ\s+\S+/im.test(settings)) return true;
+    return (
+      /^\s*ProxyEnable\s+REG_DWORD\s+0x1\s*$/im.test(settings) && /^\s*ProxyServer\s+REG_SZ\s+\S+/im.test(settings)
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Never through the proxy: this computer, the private and local ranges, the AI CLIs' services (but where the

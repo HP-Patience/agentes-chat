@@ -16,6 +16,7 @@ import {
   parseHttpConnect,
   setEgressProxy,
   startEgressProxy,
+  systemProxyEnabled,
   writeEgressPolicy,
 } from "../../runner/egress-relay";
 import { type HandlerContext, handleRequest } from "../../runner/handlers";
@@ -232,6 +233,23 @@ test("what agents get while the computer borrows: proxy settings, the model serv
   expect(hasOwnProxy({}, { networkLauncher: "/usr/local/libexec/agent-net" })).toBe(true);
   expect(hasOwnProxy({}, { networkMark: 0x100 })).toBe(true);
   expect(hasOwnProxy({}, {})).toBe(false);
+  expect(hasOwnProxy({}, {}, true)).toBe(true);
+  expect(
+    systemProxyEnabled(
+      "win32",
+      () => "    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    127.0.0.1:10808\r\n",
+    ),
+  ).toBe(true);
+  expect(
+    systemProxyEnabled(
+      "win32",
+      () => "    ProxyEnable    REG_DWORD    0x0\r\n    ProxyServer    REG_SZ    127.0.0.1:10808\r\n",
+    ),
+  ).toBe(false);
+  expect(systemProxyEnabled("win32", () => "    AutoConfigURL    REG_SZ    http://proxy.example/proxy.pac\r\n")).toBe(
+    true,
+  );
+  expect(systemProxyEnabled("linux", () => "    ProxyEnable    REG_DWORD    0x1\r\n")).toBe(false);
 
   // Chrome: through the proxy, names resolved by the lending computer, WebRTC kept off UDP.
   const args = chromeLaunchArgs("130.0.0.0", "/p", "linux", null, false, "about:blank", 0, undefined, true, [
