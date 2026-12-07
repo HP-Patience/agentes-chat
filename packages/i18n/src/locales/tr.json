@@ -11663,6 +11663,8 @@
   },
   "composer": {
     "commands": "Komutlar",
+    "systemSkills": "Sistem becerileri",
+    "installedSkills": "Yüklü beceriler",
     "report": "/rapor",
     "reportText": "{{name}} bir belge hazırlar",
     "reportInsert": "şu konuda bir rapor yaz: ",

@@ -90,6 +90,8 @@ export interface ComposerCommand {
   key: string;
   /** "/relatório". */
   label: string;
+  /** A heading above consecutive commands that share it (“Skills”). */
+  group?: string;
   /** "Theo monta um documento". */
   description?: ReactNode;
   leading?: ReactNode;
@@ -740,6 +742,7 @@ export function Composer({
             label: c.label,
             description: c.description,
             leading: c.leading,
+            group: c.group,
           })) ?? [])
       : [];
   const mentionItems = mentions && token && token.start !== dismissed ? mentions.search(token.query) : [];

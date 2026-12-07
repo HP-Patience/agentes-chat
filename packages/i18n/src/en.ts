@@ -12374,6 +12374,8 @@ export const en = {
   },
   composer: {
     commands: "Commands",
+    systemSkills: "System skills",
+    installedSkills: "Installed skills",
     report: "/report",
     reportText: "{{name}} builds a document",
     reportInsert: "write a report about ",

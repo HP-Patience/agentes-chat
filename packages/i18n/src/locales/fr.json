@@ -12194,6 +12194,8 @@
   },
   "composer": {
     "commands": "Commandes",
+    "systemSkills": "Compétences système",
+    "installedSkills": "Compétences installées",
     "report": "/rapport",
     "reportText": "{{name}} rédige un document",
     "reportText_female": "{{name}} rédige un document",

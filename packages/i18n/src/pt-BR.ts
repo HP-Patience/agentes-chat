@@ -12389,6 +12389,8 @@ export const ptBR = {
   },
   composer: {
     commands: "Comandos",
+    systemSkills: "Skills do sistema",
+    installedSkills: "Skills instaladas",
     report: "/relatório",
     reportText: "O {{name}} monta um documento",
     reportText_female: "A {{name}} monta um documento",

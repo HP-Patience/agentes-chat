@@ -11736,6 +11736,8 @@
   },
   "composer": {
     "commands": "Befehle",
+    "systemSkills": "System-Skills",
+    "installedSkills": "Installierte Skills",
     "report": "/bericht",
     "reportText": "{{name}} erstellt ein Dokument",
     "reportInsert": "schreib einen Bericht über ",

@@ -11300,6 +11300,8 @@
   },
   "composer": {
     "commands": "Perintah",
+    "systemSkills": "Skill sistem",
+    "installedSkills": "Skill terpasang",
     "report": "/laporan",
     "reportText": "{{name}} menyusun dokumen",
     "reportText_female": "{{name}} menyusun dokumen",
