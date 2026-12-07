@@ -12117,6 +12117,8 @@
   },
   "composer": {
     "commands": "Comandos",
+    "systemSkills": "Habilidades del sistema",
+    "installedSkills": "Habilidades instaladas",
     "report": "/informe",
     "reportText": "{{name}} crea un documento",
     "reportText_female": "{{name}} crea un documento",

@@ -12623,6 +12623,8 @@
   },
   "composer": {
     "commands": "Polecenia",
+    "systemSkills": "Umiejętności systemowe",
+    "installedSkills": "Zainstalowane umiejętności",
     "report": "/raport",
     "reportText": "{{name}} tworzy dokument",
     "reportInsert": "napisz raport o ",

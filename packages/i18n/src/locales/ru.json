@@ -12567,6 +12567,8 @@
   },
   "composer": {
     "commands": "Команды",
+    "systemSkills": "Системные навыки",
+    "installedSkills": "Установленные навыки",
     "report": "/отчёт",
     "reportText": "{{name}} подготовит документ",
     "reportText_female": "{{name}} подготовит документ",

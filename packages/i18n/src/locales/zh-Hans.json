@@ -11327,6 +11327,8 @@
   },
   "composer": {
     "commands": "命令",
+    "systemSkills": "系统技能",
+    "installedSkills": "安装技能",
     "report": "/报告",
     "reportText": "{{name}} 生成一份文档",
     "reportText_female": "{{name}} 生成一份文档",

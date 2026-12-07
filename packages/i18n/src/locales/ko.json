@@ -11238,6 +11238,8 @@
   },
   "composer": {
     "commands": "명령어",
+    "systemSkills": "시스템 스킬",
+    "installedSkills": "설치된 스킬",
     "report": "/보고서",
     "reportText": "{{name}}이(가) 문서를 만들어요",
     "reportInsert": "다음 주제로 보고서 작성: ",

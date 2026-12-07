@@ -28494,6 +28494,13 @@
   "composer.commands": {
     "value": "Commands"
   },
+  "composer.systemSkills": {
+    "value": "System skills"
+  },
+  "composer.installedSkills": {
+    "value": "Installed skills"
+  },
+
   "composer.report": {
     "value": "/report"
   },

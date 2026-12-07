@@ -45,6 +45,7 @@ import {
   typingIn,
   useAddChannelMember,
   useAgentGroups,
+  useAgentSkills,
   useAiStatus,
   useApproval,
   useApprovals,
@@ -272,6 +273,7 @@ import {
   sameSlots,
   waitingLast,
 } from "@/chat/run-slots";
+import { parseSkillCommand, slashSkillCommands } from "@/chat/skill-commands";
 import { dividerIsFar, earlierKey, firstNewKey, landedKey, pillParts, unseenOf } from "@/chat/unseen";
 import { ActionCard } from "@/components/ActionCard";
 import { AskAdminButton } from "@/components/AdminAsk";
@@ -2046,11 +2048,13 @@ function ChannelView({
   const navigateTo = useNavigate();
   const commandPrefix = dmAgent || !commandAgent ? "" : `@${commandAgent.handle} `;
   const cg = agentGrammar(commandAgent?.name ?? "");
+  const commandSkills = useAgentSkills(org.id, commandAgent?.id ?? "", Boolean(commandAgent));
   const commands: ComposerCommand[] = commandAgent
     ? [
         {
           key: "report",
           label: t("composer.report"),
+          group: t("composer.systemSkills"),
           description: t("composer.reportText", cg),
           leading: <Icon name="document" size={16} />,
           insert: `${commandPrefix}${t("composer.reportInsert")}`,
@@ -2058,6 +2062,7 @@ function ChannelView({
         {
           key: "routine",
           label: t("composer.routine"),
+          group: t("composer.systemSkills"),
           description: t("composer.routineText"),
           leading: <Icon name="routines" size={16} />,
           insert: "",
@@ -2066,6 +2071,7 @@ function ChannelView({
         {
           key: "pc",
           label: t("composer.pc"),
+          group: t("composer.systemSkills"),
           description: t("composer.pcText", cg),
           leading: <Icon name="code" size={16} />,
           insert: `${commandPrefix}${t("composer.pcInsert")}`,
@@ -2076,14 +2082,23 @@ function ChannelView({
   const threadMission = useThreadMission(org.id, thread?.id);
   const homeMission = threadMission.data && isOpenMission(threadMission.data) ? threadMission.data : null;
   if (commandAgent && !homeMission) {
-    commands.push({
+    // The first command in the `/` menu.
+    commands.unshift({
       key: "mission",
       label: "/mission",
+      group: t("composer.systemSkills"),
       description: t("missions.commands.mission"),
       leading: <Icon name="flag" size={16} />,
       insert: "/mission ",
     });
   }
+  commands.push(
+    ...slashSkillCommands({
+      skills: commandSkills.data ?? [],
+      personId: me.user.id,
+      group: t("composer.installedSkills"),
+    }),
+  );
   if (homeMission) {
     const run = (text: string) => () => void runCommand(text);
     const can = homeMission.canAct;
@@ -2377,6 +2392,13 @@ function ChannelView({
     if (attached.length === 0 && parseMissionCommand(text)) {
       void runCommand(text);
       return;
+    }
+    // `/skill-name task` stays short in the box; the agent receives the explicit load_skill instruction.
+    const chosenSkill = parseSkillCommand(text, commandSkills.data ?? [], me.user.id);
+    if (chosenSkill) {
+      text = `${commandPrefix}${t("builtinTools.load_skill.label")} \`${chosenSkill.skill.name}\`${
+        chosenSkill.task ? `\n${chosenSkill.task}` : ""
+      }`;
     }
     if (missionReply && text) {
       const target = missionReply;

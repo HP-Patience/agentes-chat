@@ -11244,6 +11244,8 @@
   },
   "composer": {
     "commands": "コマンド",
+    "systemSkills": "システムスキル",
+    "installedSkills": "インストール済みスキル",
     "report": "/レポート",
     "reportText": "{{name}}がドキュメントを作成",
     "reportInsert": "次のテーマでレポートを書いて:",
