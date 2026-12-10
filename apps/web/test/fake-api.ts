@@ -4316,6 +4316,7 @@ export function createFakeHttpApi(state: FakeState): Omit<HttpApi, FakedParts> {
       },
     },
     dms: {
+      updateContext: async (...args) => log("dms.updateContext", ...args),
       list: async () => state.dms.map(dmRow),
       open: async (orgId, target) => {
         log("dms.open", orgId, target);

@@ -12375,6 +12375,12 @@ export const en = {
   composer: {
     commands: "Commands",
     systemSkills: "System skills",
+    contextCompact: "Summarize this conversation for the agent to use in future replies",
+    contextClear: "Reset the agent’s context in this chat. Messages stay visible.",
+    contextCompacting: "Compacting conversation…",
+    contextCompacted: "Conversation context compacted.",
+    contextCleared: "Conversation context cleared.",
+    contextNoAttachments: "Send context commands without attachments.",
     installedSkills: "Installed skills",
     report: "/report",
     reportText: "{{name}} builds a document",

@@ -11328,6 +11328,12 @@
   "composer": {
     "commands": "命令",
     "systemSkills": "系统技能",
+    "contextCompact": "压缩当前对话，供智能体后续回复使用",
+    "contextClear": "重置智能体在当前聊天中的上下文，聊天记录仍可查看",
+    "contextCompacting": "正在压缩对话上下文…",
+    "contextCompacted": "已压缩对话上下文。",
+    "contextCleared": "已重置当前对话上下文。",
+    "contextNoAttachments": "请在不附带文件的情况下发送上下文命令。",
     "installedSkills": "安装技能",
     "report": "/报告",
     "reportText": "{{name}} 生成一份文档",

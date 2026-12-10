@@ -139,6 +139,7 @@ export * from "./device-waits";
 export * from "./device-wifi";
 export * from "./devices";
 export * from "./dispatch";
+export * from "./dm-context";
 export * from "./dms";
 export * from "./docx";
 export * from "./drive-folders";
