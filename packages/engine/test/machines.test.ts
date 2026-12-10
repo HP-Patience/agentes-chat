@@ -11,6 +11,7 @@ import {
   type ServerFrame,
   sealSecret,
   secretAad,
+  WINDOWS_SCRIPT_PROTOCOL,
 } from "@agenteschat/adapters";
 import { and, eq, isNull, schema } from "@agenteschat/db";
 import { systemText } from "@agenteschat/providers";
@@ -58,7 +59,7 @@ import {
   type ToolContext,
 } from "../src";
 import { addMember, type Fixture, setup } from "./fixtures";
-import { type FakeRunnerOptions, fakeRunner, pairMachine, RUNNER } from "./machine-fixtures";
+import { connectedComputer, type FakeRunnerOptions, fakeRunner, pairMachine, RUNNER } from "./machine-fixtures";
 import { until } from "./stream-fixtures";
 
 let f: Fixture;
@@ -1277,6 +1278,23 @@ describe("tools on a connected machine", () => {
     if (outcome?.type !== "result") throw new Error(`expected a result, got ${outcome?.type}`);
     return outcome.output;
   };
+
+  test("run_code offers PowerShell on updated Windows runners and sends a UTF-8 script", async () => {
+    f = await setup({ machines: true, reply: () => ({ chunks: ["ok"] }) });
+    const { runner } = await connectedComputer(f, { protocol: WINDOWS_SCRIPT_PROTOCOL, hello: { os: "windows" } });
+    const ctx = await runCtx();
+    const runCode = (await f.tools?.list(ctx))?.find((tool) => tool.name === "run_code");
+    expect(runCode?.inputSchema).toMatchObject({
+      properties: { language: { enum: ["powershell", "python", "node", "bash"] } },
+    });
+    const code = "Write-Output '中文'";
+    const out = await call(ctx, "run_code", { language: "powershell", code });
+    expect(out.isError).toBeFalsy();
+    expect(out.content).toMatch(/ran: powershell \.agentes\/run-\d+\.ps1/);
+    const scripts = [...runner.files.values()];
+    expect(scripts).toHaveLength(1);
+    expect(Buffer.from(scripts[0] ?? []).toString("utf8")).toBe(`\uFEFF${code}`);
+  });
 
   test("run_code, files and upload_file go to the machine; offline is explained", async () => {
     f = await setup({ machines: true, reply: () => ({ chunks: ["ok"] }) });

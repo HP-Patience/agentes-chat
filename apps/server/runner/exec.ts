@@ -73,6 +73,8 @@ export class OutputBuffer {
 }
 
 export interface ExecOptions {
+  /** Direct interpreter invocation for a checked script on Windows. */
+  program?: { file: string; args: string[] };
   command: string;
   /** Absolute, already checked against the workspace. */
   cwd: string;
@@ -207,7 +209,7 @@ export function exitCodeOf(code: number | null, signal: NodeJS.Signals | null): 
 /** Runs a shell command on this machine; never throws (spawn failures come back as exit 127). */
 export function runCommand(opts: ExecOptions): Promise<ExecReply> {
   return new Promise<ExecReply>((resolve) => {
-    const shell = shellCommand(opts.command);
+    const shell = opts.program ? { ...opts.program, verbatim: false } : shellCommand(opts.command);
     const clean = opts.redact ?? ((text: string) => text);
     const stdout = new OutputBuffer();
     const stderr = new OutputBuffer();

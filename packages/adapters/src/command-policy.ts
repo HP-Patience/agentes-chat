@@ -3450,9 +3450,13 @@ export function badActorReason(
   return badCommands(cmds, scope);
 }
 
-/** `badActorReason` for `run_code`'s code (`language`: bash, python or node), where the computer's folders aren't known. */
-export const badActorCode = (code: string, language: string) =>
-  badText(code, language !== "bash", { cwd: "/nonexistent", folders: [] });
+/** `badActorReason` for `run_code`'s code, where the computer's folders aren't known. */
+export function badActorCode(code: string, language: string) {
+  const scope = { cwd: "/nonexistent", folders: [] };
+  return language === "powershell"
+    ? badActorReason("PowerShell", { command: code }, scope)
+    : badText(code, language !== "bash", scope);
+}
 
 // ── "Aprovar sempre" for a command: its kind ──────────────────────────────────
 

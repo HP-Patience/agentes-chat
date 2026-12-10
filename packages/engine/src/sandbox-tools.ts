@@ -20,6 +20,7 @@ import {
   type TaskExecutor,
   VAULT_PROTOCOL,
   vaultAad,
+  WINDOWS_SCRIPT_PROTOCOL,
   workspacePath,
 } from "@agenteschat/adapters";
 import { and, eq, isNull, schema } from "@agenteschat/db";
@@ -383,8 +384,10 @@ const RUNNERS = {
   python: { ext: "py", bin: "python3" },
   node: { ext: "js", bin: "node" },
   bash: { ext: "sh", bin: "bash" },
+  powershell: { ext: "ps1", bin: "powershell" },
 } as const;
 type Language = keyof typeof RUNNERS;
+const PORTABLE_LANGUAGES = ["python", "node", "bash"] as const;
 
 const SCRIPT_RUNNERS: Record<string, string> = {
   py: "python3",
@@ -487,7 +490,7 @@ export function computerSentence(info: ComputerInfo) {
       ? `${pausedMessage(info.name, info.paused.until, info.paused.timezone)} Tell the people when they ask for work there.`
       : "",
     info.execAllowed ? "" : "Commands are turned off on it (files and uploads only).",
-    info.execAllowed && info.os === "windows" ? "Commands run in cmd.exe there: use Windows commands." : "",
+    info.execAllowed && info.os === "windows" ? "Plain shell commands run in cmd.exe on Windows." : "",
     info.folders.length > 0
       ? `Besides your own folder, its owner allowed you these folders (use their absolute paths): ${info.folders.slice(0, 20).join(", ")}.`
       : "",
@@ -926,7 +929,7 @@ export function createSandboxToolSource(
   ): ToolDefinition[] => [
     {
       name: "run_code",
-      description: `Run Python, Node.js or bash code. ${computerSentence(computerInfo)}${computerInfo.kind === "machine" && computerInfo.execAllowed && sessionId ? ` ${claudeCodeSentence(sessionId, tasksOn(computerInfo), computerInfo.managed)}` : ""}${computerInfo.kind === "machine" && computerInfo.execAllowed && !tasksOn(computerInfo) ? ` Its agentes.chat program is too old for background tasks. ${runnerUpdateWay({ kind: computerInfo.managed ? "managed" : null })}` : ""} Returns exit code, stdout and stderr. Default timeout ${execTimeout} s, at most ${maxTimeout} s.${deps.vault ? " With `keys`, saved Vault keys (their variable names, from vault_list) are set as environment variables of this one command only: use them as `$NAME` (bash) or `os.environ` / `process.env`, never print them (output shows them as [secret:NAME]). A routine's own run uses the keys its creator allowed and asks a person for any other; a run started by what a routine read gets none." : ""}`,
+      description: `Run Python, Node.js or Bash code. On Windows runners that support it, use PowerShell for Windows commands and Bash only for Bash scripts or Bash syntax. ${computerSentence(computerInfo)}${computerInfo.kind === "machine" && computerInfo.execAllowed && sessionId ? ` ${claudeCodeSentence(sessionId, tasksOn(computerInfo), computerInfo.managed)}` : ""}${computerInfo.kind === "machine" && computerInfo.execAllowed && !tasksOn(computerInfo) ? ` Its agentes.chat program is too old for background tasks. ${runnerUpdateWay({ kind: computerInfo.managed ? "managed" : null })}` : ""} Returns exit code, stdout and stderr. Default timeout ${execTimeout} s, at most ${maxTimeout} s.${deps.vault ? " With `keys`, saved Vault keys (their variable names, from vault_list) are set as environment variables of this one command only: use them as `$NAME` (Bash), `$env:NAME` (PowerShell), `os.environ` or `process.env`, never print them (output shows them as [secret:NAME]). A routine's own run uses the keys its creator allowed and asks a person for any other; a run started by what a routine read gets none." : ""}`,
       scope: SANDBOX_SCOPE,
       readsOutside: true,
       sensitive: requireApproval,
@@ -934,7 +937,15 @@ export function createSandboxToolSource(
       inputSchema: {
         type: "object",
         properties: {
-          language: { enum: Object.keys(RUNNERS) },
+          language: {
+            enum:
+              devices ||
+              (computerInfo.kind === "machine" &&
+                computerInfo.os === "windows" &&
+                computerInfo.protocol >= WINDOWS_SCRIPT_PROTOCOL)
+                ? ["powershell", ...PORTABLE_LANGUAGES]
+                : PORTABLE_LANGUAGES,
+          },
           code: { type: "string", minLength: 1, maxLength: SANDBOX_LIMITS.codeChars },
           timeout_seconds: { type: "integer", minimum: 1, maximum: maxTimeout },
           ...computerProp(devices),
@@ -964,7 +975,9 @@ export function createSandboxToolSource(
         try {
           const lang = str(input.language) as Language;
           const runner = RUNNERS[lang];
-          if (!runner) return { content: "language must be python, node or bash", isError: true };
+          if (!Object.hasOwn(RUNNERS, lang)) {
+            return { content: "language must be python, node, bash or powershell (Windows only)", isError: true };
+          }
           const timeout = timeoutOf(input, execTimeout, maxTimeout);
           const names = runKeysOf(input.keys);
           if (typeof names === "string") return { content: names, isError: true };
@@ -979,7 +992,16 @@ export function createSandboxToolSource(
           const result = await run(
             ctx,
             async (computer) => {
-              await computer.provider.writeFile(computer.id, file, new TextEncoder().encode(str(input.code)));
+              if (lang === "powershell") {
+                const status = await deps.machines?.hub.status(computer.machineId);
+                if (status?.os !== "windows") throw new Error("PowerShell is available on Windows runners only.");
+                if (status.protocol < WINDOWS_SCRIPT_PROTOCOL) {
+                  throw new Error(`This Windows runner needs an update to run PowerShell. ${runnerUpdateWay(status)}`);
+                }
+              }
+              // Windows PowerShell reads UTF-8 scripts containing non-ASCII text only when they carry a BOM.
+              const source = lang === "powershell" ? `\uFEFF${str(input.code)}` : str(input.code);
+              await computer.provider.writeFile(computer.id, file, new TextEncoder().encode(source));
               if (names.length > 0 && !(await secretsMayGo(ctx, computer.machineId)))
                 throw new VaultRefusal(
                   "not_allowed",

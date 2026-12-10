@@ -2,7 +2,7 @@ import type { Dirent } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { ASK_AGAIN, inBrowserProfile } from "@agenteschat/adapters/command-policy";
+import { ASK_AGAIN, inBrowserProfile, shellWords } from "@agenteschat/adapters/command-policy";
 import {
   type AgentScope,
   browserSetupOf,
@@ -39,6 +39,7 @@ import { handleOpencodeBrainTurn, type OpencodeBrainTurnRequest, steerOpencodeTu
 import { routeWithPlan } from "./brain-route";
 import { type BrowserManager, browserSetupText } from "./browser";
 import type { BrowserViews } from "./browser-views";
+import { gitBashPath } from "./cli-install";
 import { allowedMerge, commandApproval, mergeOf, ownBranches } from "./command-gate";
 import type { DesktopManager } from "./desktop";
 import { type DesktopSessions, freeMemoryNow, MIN_FREE_BYTES } from "./desktop-session";
@@ -532,6 +533,39 @@ const resolveToRead = (ctx: HandlerContext, input: string) =>
     ctx.ownHome ? { path: ctx.ownHome, reads: toolOn(ctx, "commands") } : undefined,
   );
 
+/** A plain script invocation needs argv, not cmd.exe's parsing or its WSL Bash launcher. */
+function windowsScriptProgram(command: string) {
+  if (process.platform !== "win32") return undefined;
+  const words = shellWords(command);
+  if (!words || words.some((word) => word.op)) return undefined;
+  const [bin, file, ...args] = words.map((word) => word.text);
+  if (!file || file.startsWith("-")) return undefined;
+  if (bin === "bash" && /\.(?:sh|bash)$/i.test(file)) {
+    const bash = gitBashPath();
+    if (!bash || !path.win32.isAbsolute(bash)) {
+      throw new RunnerError(
+        "not_found",
+        "Git Bash is needed for Bash scripts on Windows. Install Git for Windows or use PowerShell.",
+      );
+    }
+    return { file: bash, args: ["--", file, ...args] };
+  }
+  if (bin === "powershell" && /\.ps1$/i.test(file)) {
+    const powershell = path.win32.join(
+      process.env.SystemRoot || "C:\\Windows",
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe",
+    );
+    return {
+      file: powershell,
+      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", file, ...args],
+    };
+  }
+  return undefined;
+}
+
 async function doExec(
   ctx: HandlerContext,
   req: Extract<MachineRequest, { op: "exec" }>,
@@ -562,6 +596,7 @@ async function doExec(
       ? await mergeOf(command, cwd)
       : await allowedMerge(command, { cwd, repos: req.mergeRepos ?? [] });
   if (held && req.approved !== true && !merge) throw new RunnerError("approval_needed", held.message);
+  const program = windowsScriptProgram(command);
   let env = secrets?.env;
   let redact = secrets;
   if (sealed && req.agent) {
@@ -577,6 +612,7 @@ async function doExec(
   }
   const result = await runCommand({
     command,
+    ...(program ? { program } : {}),
     cwd,
     timeoutSeconds: clampInt(req.timeoutSeconds, 1, 24 * 3600, 60),
     signal: scope.signal,
