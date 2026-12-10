@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DELETE_BRANCHES_POINTER } from "@agenteschat/adapters/command-policy";
+import { gitBashPath } from "../../runner/cli-install";
 import { OutputBuffer, runCommand } from "../../runner/exec";
 import { handleRequest } from "../../runner/handlers";
 import { errorCode, gitRepo, hasGit, removeDirs, tempDir } from "./helpers";
@@ -50,6 +51,48 @@ test.skipIf(!posix)("exec: runs a command in the workspace and reports its outpu
       handleRequest(ctx, { op: "exec", command: "pwd", cwd: "../", timeoutSeconds: 10, stream: false }, scope),
     ),
   ).toBe("outside_workspace");
+});
+
+test.skipIf(posix || !gitBashPath())("Windows exec starts Bash scripts with Git Bash", async () => {
+  const ws = tempDir();
+  dirs.push(ws);
+  writeFileSync(path.join(ws, "test script.sh"), 'printf "%s\\n" "$MSYSTEM:$1"\nexit 7\n');
+  const result = await handleRequest(
+    { workspaceReal: ws, exec: true, token: "agm_x" },
+    { op: "exec", command: "bash 'test script.sh' 'a b'", timeoutSeconds: 10, stream: false },
+    { signal: new AbortController().signal, output: () => {} },
+  );
+  expect(result).toMatchObject({ exitCode: 7, stdout: expect.stringMatching(/^(MINGW\d+|MSYS|UCRT64):a b\r?\n$/) });
+});
+
+test.skipIf(posix)("Windows exec starts a PowerShell file in the workspace", async () => {
+  const ws = tempDir();
+  dirs.push(ws);
+  writeFileSync(
+    path.join(ws, "test script.ps1"),
+    "\uFEFFWrite-Output ((Get-Location).Path)\nWrite-Output '中文'\nexit 8\n",
+  );
+  const result = await handleRequest(
+    { workspaceReal: ws, exec: true, token: "agm_x" },
+    { op: "exec", command: "powershell 'test script.ps1'", timeoutSeconds: 10, stream: false },
+    { signal: new AbortController().signal, output: () => {} },
+  );
+  expect(result).toMatchObject({ exitCode: 8, stdout: expect.stringContaining(`${ws}\r\n中文`) });
+});
+
+test.skipIf(posix)("Windows exec checks a PowerShell script before launching it", async () => {
+  const ws = tempDir();
+  dirs.push(ws);
+  writeFileSync(path.join(ws, "held.ps1"), "\uFEFFgit push origin main\n");
+  expect(
+    await errorCode(() =>
+      handleRequest(
+        { workspaceReal: ws, exec: true, token: "agm_x" },
+        { op: "exec", command: "powershell held.ps1", timeoutSeconds: 10, stream: false },
+        { signal: new AbortController().signal, output: () => {} },
+      ),
+    ),
+  ).toBe("approval_needed");
 });
 
 test("exec is refused when the runner was paired with --no-exec", async () => {

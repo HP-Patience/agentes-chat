@@ -157,7 +157,7 @@ const UNKNOWN: RepoFacts = {
 
 /** Interpreters whose script `exec` reads to check it: shells read it as commands, the others as code. */
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
-const INTERPRETERS = new Set(["python", "python3", "node", "bun", "deno", "ruby", "perl"]);
+const INTERPRETERS = new Set(["python", "python3", "node", "bun", "deno", "ruby", "perl", "powershell"]);
 
 /** The script an `<interpreter> <file>` command runs (`run_code`, a skill's script): its text and how it reads. */
 async function scriptOf(command: string, cwd: string): Promise<{ text: string; code: boolean; cut: boolean } | null> {
@@ -173,7 +173,11 @@ async function scriptOf(command: string, cwd: string): Promise<{ text: string; c
     try {
       const buffer = Buffer.alloc(Math.min(st.size, SCRIPT_MAX_BYTES));
       await handle.read(buffer, 0, buffer.length, 0);
-      return { text: buffer.toString("utf8"), code: !SHELLS.has(name), cut: st.size > SCRIPT_MAX_BYTES };
+      return {
+        text: buffer.toString("utf8").replace(/^\uFEFF/, ""),
+        code: !SHELLS.has(name),
+        cut: st.size > SCRIPT_MAX_BYTES,
+      };
     } finally {
       await handle.close();
     }

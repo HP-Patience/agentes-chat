@@ -7,7 +7,9 @@ import type { MergeDone } from "./command-policy";
  */
 
 /** Bumped on breaking changes; the server refuses runners older than `MIN_RUNNER_PROTOCOL`. */
-export const MACHINE_PROTOCOL_VERSION = 98;
+export const MACHINE_PROTOCOL_VERSION = 99;
+/** From this protocol on, Windows exec launches PowerShell and Bash scripts directly. */
+export const WINDOWS_SCRIPT_PROTOCOL = 99;
 export const MIN_RUNNER_PROTOCOL = 1;
 /** From this protocol on, requests carry `agent` and each agent works in its own folder. */
 export const AGENT_FOLDERS_PROTOCOL = 2;
