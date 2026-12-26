@@ -9,6 +9,8 @@ import { corners, RADIUS } from "@/ui/radius";
  */
 export interface BubblePart {
   fill: string;
+  /** The bubble's face over its fill (`bubbleFace`), so the card lies in the same light as the words above it. */
+  face?: string;
   edge: ViewStyle | null;
 }
 export const BubblePartContext = createContext<BubblePart | null>(null);
@@ -32,12 +34,12 @@ export const THEIR_BUBBLE_CORNERS = MESSAGE_CARD_CORNERS;
 export const MY_BUBBLE_CORNERS = corners(RADIUS.xl, RADIUS.sm, RADIUS.xl, RADIUS.xl);
 
 /**
- * A message with no words whose one card is a request (an approval, a question, a secret): in bubbles its name line
- * goes inside the card, at its top, and its time at the card's end, as a bubble's. Null elsewhere.
+ * A message in bubbles with no words whose one card is a request (an approval, a question, a secret): its name (`who`)
+ * leads the card's first line. Null elsewhere.
  */
 export interface BubbleHead {
+  /** The message's name line. */
   who: ReactNode;
-  time: string;
 }
 export const BubbleHeadContext = createContext<BubbleHead | null>(null);
 export const useBubbleHead = () => useContext(BubbleHeadContext);

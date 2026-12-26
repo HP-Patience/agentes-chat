@@ -111,7 +111,7 @@ import { useMediaQuery } from "@/components/NavDrawer";
 import { AppsPickerDialog } from "@/components/new-agent/AppsPicker";
 import { useOrg } from "@/components/org-context";
 import { InstallSkillDialog, SkillPicker } from "@/components/Skills";
-import { AgentBornSky, AgentPreviewSky, OnboardingHorizon } from "@/components/Sky";
+import { AgentBornSky, AgentPreviewSky, agentLightGround, OnboardingHorizon } from "@/components/Sky";
 import { StepRail } from "@/components/StepRail";
 import { useFlowExit } from "@/hooks/useFlowExit";
 import { useKeeperName, usePersonalView } from "@/hooks/usePersonalView";
@@ -1066,7 +1066,9 @@ function NewAgentFlow({ channelId = null }: { channelId?: string | null }) {
                       {/* Its name on top and what it does under it, as an agent shows everywhere: a role in a
                           sentence ("Agenda e lembretes") is too long for the cards' big title. */}
                       {roleHead(
-                        <AgentAvatar name={s.name} appearance={s.look} size="lg" className="newag__role-agent" />,
+                        <span className="newag__role-face">
+                          <AgentAvatar name={s.name} appearance={s.look} size="fill" className="newag__role-agent" />
+                        </span>,
                         s.name,
                         t(`teamTemplates.agents.${s.id}.role`),
                       )}
@@ -1105,12 +1107,14 @@ function NewAgentFlow({ channelId = null }: { channelId?: string | null }) {
                           <Icon name="check" size={14} />
                         </span>
                         {roleHead(
-                          <AgentAvatar
-                            name={t(`newAgent.roles.${id}.agent`)}
-                            appearance={preset.look}
-                            size="lg"
-                            className="newag__role-agent"
-                          />,
+                          <span className="newag__role-face">
+                            <AgentAvatar
+                              name={t(`newAgent.roles.${id}.agent`)}
+                              appearance={preset.look}
+                              size="fill"
+                              className="newag__role-agent"
+                            />
+                          </span>,
                           t(`newAgent.roles.${id}.name`),
                           t("newAgent.startsAs", { name: t(`newAgent.roles.${id}.agent`) }),
                         )}
@@ -1837,6 +1841,7 @@ function NewAgentFlow({ channelId = null }: { channelId?: string | null }) {
                   appearance={look}
                   size="xl"
                   className="newag__pv-agent"
+                  ground={agentLightGround(look.color as AgentColor)}
                   state={mood.typing ? "writing" : undefined}
                   expression={mood.face}
                 />
@@ -2081,7 +2086,13 @@ function CreatedMoment({
         clear={() => [born.current]}
       />
       <span className="newag__born-agent" ref={born}>
-        <AgentAvatar name={agent.name} appearance={created.look} size="xl" expression={face} />
+        <AgentAvatar
+          name={agent.name}
+          appearance={created.look}
+          size="xl"
+          ground={agentLightGround(created.look.color)}
+          expression={face}
+        />
       </span>
       <div className="newag__born-text" ref={text}>
         <p className="onb__eyebrow onb__eyebrow--sky">{t(modeKey(org, "newAgent.newOnTeam"))}</p>

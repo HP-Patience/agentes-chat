@@ -366,6 +366,20 @@ export const words: EmailWords = {
       ],
     },
   },
+  signInCode: {
+    subject: (code) => `${code} est ton code pour te connecter à agentes.chat`,
+    preheader: "Saisis-le sur la page de connexion. Il est valable 10 minutes.",
+    headline: "Ton code de connexion",
+    body: (email) => ["Saisis ce code sur la page de connexion pour te connecter au compte ", { b: email }, "."],
+    support: (address) => [
+      "Il est valable 10 minutes. Si ce n'était pas toi, ne le donne à personne et écris à ",
+      { mail: address },
+      ".",
+    ],
+    noSupport:
+      "Il est valable 10 minutes. Si ce n'était pas toi, ne le donne à personne et préviens les personnes qui gèrent ce serveur.",
+    why: "Tu reçois cet e-mail parce que quelqu'un a demandé un code pour se connecter à ton compte agentes.chat.",
+  },
   emailChange: {
     code: {
       subject: (code) => `${code} est votre code pour changer votre e-mail`,
@@ -676,6 +690,21 @@ export const words: EmailWords = {
       },
     },
   },
+  githubLinked: {
+    subject: "Un compte GitHub a été associé à votre compte agentes.chat",
+    preheader: "Si ce n’était pas vous, vous pouvez le dissocier pendant 7 jours.",
+    headline: "Un compte GitHub a été associé",
+    body: (login, day, time) => [
+      "Le compte GitHub ",
+      { b: login },
+      ` a été associé à votre compte le ${day} à ${time}. Ses commentaires sur GitHub réveillent désormais des agents en votre nom.`,
+    ],
+    notYou:
+      "Ce n’était pas vous ? Appuyez sur le bouton sous 7 jours. Le compte GitHub est dissocié et toutes les sessions de votre compte sont fermées.",
+    button: "Ce n’était pas moi",
+    small: "Si c’était vous, il n’y a rien à faire.",
+    why: "Vous recevez cet e-mail car un compte GitHub a été associé à votre compte agentes.chat.",
+  },
   surface: {
     linked: {
       subject: (surface) => `${surface} a été lié à ton compte agentes.chat`,
@@ -702,27 +731,70 @@ export const words: EmailWords = {
       why: (surface) => `Tu reçois cet e-mail parce que ${surface} était lié à ton compte agentes.chat.`,
       picture: "Ton assistant, plus sur ton téléphone",
     },
-    pinReset: {
-      subject: (surface) => `Choisis ton code PIN ${surface}`,
-      preheader: "Choisis le code PIN qui approuve les actions depuis ton app de chat.",
-      headline: (surface) => `Choisis ton code PIN ${surface}`,
-      body: (surface) =>
-        `Quelqu'un a demandé un lien pour choisir le code PIN que tu utilises pour approuver des actions depuis ${surface}. Si c'était toi, choisis-le sur la page que ce bouton ouvre.`,
-      button: "Choisir mon code PIN",
+    request: {
+      subject: (surface) => `Quelqu'un a demandé à lier ${surface} à ton compte agentes.chat`,
+      preheader: "Confirme dans l'app seulement si tu viens de le demander.",
+      headline: (surface) => `Lier ${surface} à ton compte ?`,
+      body: (surface, display) => [{ b: display }, ` sur ${surface} a demandé à parler à ton assistant en ton nom.`],
+      onlyYou: (surface) =>
+        `Confirme seulement si c'est toi et que tu es sur ${surface} en ce moment. La conversation là-bas affiche deux chiffres. Saisis-les dans l'app pour le lier.`,
+      button: "Ouvrir l'app pour confirmer",
       small:
-        "Le lien fonctionne une fois, pendant une heure. Si ce n'était pas toi, ignore cet e-mail. Rien ne change.",
+        "La demande est valable 10 minutes, avec un seul essai. Si ce n'était pas toi, ignore cet e-mail. Rien n'est lié.",
+      why: (surface) =>
+        `Tu reçois cet e-mail parce que quelqu'un sur ${surface} a demandé à lier ton compte agentes.chat.`,
+    },
+    shared: {
+      subject: (surface) => `Un autre compte a été lié à ton ${surface}`,
+      preheader: "Ton lien fonctionne comme avant. Si ce n'était pas toi, délie le tien.",
+      headline: (surface) => `Un autre compte sur ton ${surface}`,
+      body: (surface, display) => [
+        { b: display },
+        ` sur ${surface} parle à ton assistant et vient aussi d'être lié à un autre compte agentes.chat. La personne qui écrit de là choisit le compte auquel elle parle.`,
+      ],
+      notYou:
+        "Ce n'était pas toi ? Délie le tien. Les messages venus de là n'atteignent plus ton compte, tout de suite.",
+      button: "Délier le mien",
+      small: "Si c'était toi, il n'y a rien à faire. Ton lien fonctionne comme avant.",
       why: (surface) => `Tu reçois cet e-mail parce que ${surface} est lié à ton compte agentes.chat.`,
     },
-    pinLocked: {
-      subject: (surface) => `Ton code PIN ${surface} est bloqué`,
-      preheader: "Trois codes PIN incorrects d'affilée. Approuver depuis ton app de chat est en pause pour l'instant.",
-      headline: (surface) => `Ton code PIN ${surface} est bloqué`,
-      body: (surface, time) =>
-        `Quelqu'un a saisi un code PIN incorrect trois fois d'affilée pour approuver une action depuis ${surface}. Approuver depuis ${surface} est en pause pendant ${time}.`,
-      lockedFor: ["15 minutes", "1 heure", "24 heures"],
-      small: (surface) =>
-        `Si c'était toi, réessaie plus tard. Sinon, dissocie ${surface} dans tes réglages de notifications, pour que personne ne puisse approuver depuis là.`,
-      button: "Ouvrir les réglages de notifications",
+    code: {
+      preheader: "Saisis-le dans la conversation pour créer ton compte. Il est valable 10 minutes.",
+      body: (surface, display) => [
+        { b: display },
+        ` sur ${surface} a demandé à créer un compte agentes.chat avec cette adresse. Si c'est toi, saisis ce code dans la conversation là-bas.`,
+      ],
+      onlyYou: "Ce n'est pas toi ? Ne donne ce code à personne. Qui le saisit obtient un compte avec ton adresse.",
+      small: "Il est valable 10 minutes. Si ce n'était pas toi, ignore cet e-mail. Aucun compte n'est créé.",
+      why: (surface) =>
+        `Tu reçois cet e-mail parce que quelqu'un sur ${surface} a saisi cette adresse pour créer un compte agentes.chat.`,
+    },
+    codeAccount: {
+      preheader: "Saisis-le dans la conversation pour lier ton compte. Il est valable 10 minutes.",
+      body: (surface, display) => [
+        { b: display },
+        ` sur ${surface} a demandé à parler à ton assistant en ton nom. Si c'est toi, saisis ce code dans la conversation là-bas. Ton espace de travail est créé et la conversation y est liée.`,
+      ],
+      onlyYou: "Ce n'est pas toi ? Ne donne ce code à personne. Qui le saisit parle à ton assistant en ton nom.",
+      small: "Il est valable 10 minutes. Si ce n'était pas toi, ignore cet e-mail. Rien n'est lié.",
+      why: (surface) =>
+        `Tu reçois cet e-mail parce que quelqu'un sur ${surface} a demandé à lier ton compte agentes.chat.`,
+    },
+    unavailable: {
+      subject: (surface) => `Ton assistant ne peut pas encore te parler sur ${surface}`,
+      preheader: "Rien n'a été lié. Un admin de ton espace de travail peut changer cela.",
+      headline: (surface) => `${surface} n'a pas été lié`,
+      body: (surface, display) => [
+        { b: display },
+        ` sur ${surface} a demandé à parler à ton assistant en ton nom. Dans tes espaces de travail, l'assistant ne t'est pas ouvert, donc rien n'a été lié.`,
+      ],
+      askAdmin:
+        "Pour l'utiliser, demande à un admin de ton espace de travail de laisser l'assistant te parler. Puis redemande depuis la conversation.",
+      button: "Ouvrir agentes.chat",
+      small: "Si ce n'était pas toi, ignore cet e-mail.",
+      why: (surface) =>
+        `Tu reçois cet e-mail parce que quelqu'un sur ${surface} a demandé à lier ton compte agentes.chat.`,
+      picture: "Ton assistant, pas encore sur ton téléphone",
     },
   },
   supportReply: {

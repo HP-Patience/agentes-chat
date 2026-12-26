@@ -8,13 +8,14 @@ import type {
   MessageConsultation,
   MessagePin,
   ReactionCount,
+  RunConsultation,
   TypingWho,
+  WorkView,
 } from "@agenteschat/client";
-import { agentProposalOf, costlyProposalOf, stretchCardOf } from "@agenteschat/client/lib/action-cards";
+import { actionCardOf, agentProposalOf, costlyProposalOf, stretchCardOf } from "@agenteschat/client/lib/action-cards";
 import { type ActivityEntry, barEntries, type barWords, markedPieces, markInk } from "@agenteschat/client/lib/activity";
 import { splitChannelRefs } from "@agenteschat/client/lib/channel-refs";
 import type { ChatStyle, ChatTextSize } from "@agenteschat/client/lib/chat-look";
-import type { RelayedAnswer } from "@agenteschat/client/lib/consult-group";
 import { agentsByAnyHandle } from "@agenteschat/client/lib/directory";
 import { loneIdRef, splitIdRefs } from "@agenteschat/client/lib/id-refs";
 import { issueWorkOf } from "@agenteschat/client/lib/issues";
@@ -31,10 +32,13 @@ import {
   noticeView,
   settledNotices,
 } from "@agenteschat/client/lib/notices";
+import { splitPhones } from "@agenteschat/client/lib/phones";
+import { CLOSE_QUOTE, OPEN_QUOTE, splitQuoted, wholeQuote } from "@agenteschat/client/lib/quoted-words";
 import { replyOf } from "@agenteschat/client/lib/reply";
 import { isRoutineCall, routineReplyOf } from "@agenteschat/client/lib/routines";
 import { secretRequestOf } from "@agenteschat/client/lib/secret-requests";
 import type { TableColumnKind } from "@agenteschat/client/lib/table";
+import type { TalkNotice } from "@agenteschat/client/lib/talk-line";
 import { usagePauseCardOf } from "@agenteschat/client/lib/usage-pause";
 import { voiceOf } from "@agenteschat/client/lib/voice";
 import { type AgentColorName, gradientOf, mentionTone, mixHex } from "@agenteschat/ui/agent/engine";
@@ -63,8 +67,11 @@ export const BUBBLES_INSET = 10;
  * (`lookRows.bubblesBare`, MessageRow's `styles.me`).
  */
 export const BUBBLES_EDGE = 16;
-/** Where someone else's bubbles stop at the right: air beside them, and room for the times a pull shows. */
-export const BUBBLES_END = 60;
+/**
+ * Where someone else's bubbles stop at the right: air beside them, and room for the times a pull shows. 40, not 60: at
+ * 60 a long reply read in a column of about 40 letters, its text 32 from the left edge and 76 from the right (ADR 0259).
+ */
+export const BUBBLES_END = 40;
 
 /**
  * A `compact` row's face, at the rows' edge (`MSG_INSET`) beside the name on its first line, and the gap to the
@@ -145,6 +152,19 @@ export const chatCellOf = (cell: { fontSize?: number; lineHeight?: number }, tex
   };
 };
 
+/** How far a mention's plate stands in from the screen's edges (`mentionPlateFrame`). */
+export const MENTION_INSET = 6;
+
+/**
+ * Where a mention of me that no bubble says is painted, around its row: a plate `MENTION_INSET` in from the screen's
+ * edges and half a turn over and under the row's words, which stay where they are (it reaches past the row's own
+ * `block`). On a quote (or the line about a file's part) it starts at the row's top, never over what is above it.
+ */
+export const mentionPlateFrame = (block: number, turn: number, onQuote: boolean) => {
+  const past = block - turn / 2;
+  return { left: MENTION_INSET, right: MENTION_INSET, top: onQuote ? 0 : past, bottom: past };
+};
+
 /**
  * A row in the list, `gap` under what shows above it. Its plate (a mention, a press) reaches past its content, and it
  * gives that room back, so the next row counts from what shows too.
@@ -201,6 +221,117 @@ export function mergeTimeline(topLevel: Message[], threads: (Message[] | undefin
   return [...seen.values()].sort(byTime);
 }
 
+// ── Older pages ──────────────────────────────────────────────────────────────
+
+/**
+ * What a conversation holds besides its latest page: older pages read as the person scrolls up, or the page around a
+ * message gone to, with the pages read above and under it.
+ */
+export interface Older {
+  /** Oldest first, with nothing missing between the first and `to`. */
+  rows: Message[];
+  /** How far `rows` reach: the latest page joins them while it starts at or before this (`olderView`). */
+  to?: string;
+  /** The conversation's first message is among them, or is the latest page's: nothing above to read. */
+  done: boolean;
+  /** Counts the times `rows` were set anew: a page asked for before that is dropped when it lands. */
+  epoch: number;
+}
+
+export const NO_OLDER: Older = { rows: [], done: false, epoch: 0 };
+
+/** A read of older or newer rows, as it was asked: under which rows (`epoch`) and which latest page. */
+export interface PageAsk {
+  epoch: number;
+  latest: readonly Message[] | undefined;
+}
+
+const later = (a: string | undefined, b: string | undefined) => (a === undefined || (b !== undefined && b > a) ? b : a);
+
+/** Where a latest page starts: its first message the server wrote (not my copies on their way). */
+export const latestStartOf = (latest: readonly Message[] | undefined) => latest?.find((m) => !m.local)?.createdAt;
+
+/**
+ * The rows as the list shows them with the latest page, decided against that page as it is now (a saved copy gives
+ * way to the server's page; a page read whole, back after a while, starts later): up to its first message, joined to
+ * it, while it starts within them; alone (`gap`) while it starts after them, newer pages coming as the person scrolls
+ * down.
+ */
+export function olderView(older: Older, latestStart: string | undefined): { gap: boolean; above: Message[] } {
+  const gap = older.to !== undefined && latestStart !== undefined && older.to < latestStart;
+  if (gap || latestStart === undefined) return { gap, above: older.rows };
+  return { gap, above: older.rows.filter((m) => m.createdAt < latestStart) };
+}
+
+/**
+ * The latest page's messages kept with the rows it joins: they stay on screen when that page is replaced by one that
+ * starts after them (a copy read again, a page read whole). Rows apart from it are left as they are, whether it starts
+ * after them or ends before them (an old copy under the page around one of the newest messages): joined, the messages
+ * between would be missing with nothing to say so.
+ */
+export function latestKept(older: Older, latest: readonly Message[] | undefined): Older {
+  const kept = latest?.filter((m) => !m.local) ?? [];
+  const start = kept[0]?.createdAt;
+  const end = kept.at(-1)?.createdAt;
+  const first = older.rows[0]?.createdAt;
+  if (start === undefined || end === undefined) return older;
+  if ((older.to !== undefined && older.to < start) || (first !== undefined && first > end)) return older;
+  return { ...older, rows: mergeTimeline([...older.rows, ...kept], []), to: later(older.to, end) };
+}
+
+/**
+ * The latest page replaced by one that starts later (read whole after a long message, a thread move or a while away):
+ * rows joined to it keep what it showed, so the newest messages the person saw stay, joined to the new page. Only
+ * messages never shown can leave the rows apart. With no rows there is nothing to join.
+ */
+export function latestReplaced(
+  older: Older,
+  was: readonly Message[] | undefined,
+  now: readonly Message[] | undefined,
+): Older {
+  const from = latestStartOf(now);
+  const wasFrom = latestStartOf(was);
+  if (older.rows.length === 0 || from === undefined || wasFrom === undefined || from <= wasFrom) return older;
+  return latestKept(older, was);
+}
+
+/**
+ * Where scrolling up reads from: before the first row shown. Nothing while the conversation's start shows: reached, or
+ * a latest page shorter than a page (`page`) alone, which is all there is or a saved copy's newest messages. The
+ * server's full page reads on once it is in, so a copy's short page is never taken for the start.
+ */
+export function olderBefore(
+  older: Older,
+  above: readonly Message[],
+  latest: readonly Message[] | undefined,
+  page: number,
+): string | undefined {
+  if (older.done || (above.length === 0 && (latest?.length ?? 0) < page)) return undefined;
+  return (above[0] ?? latest?.[0])?.createdAt;
+}
+
+/** The page around a message: whole, in place of the rows there were. */
+export const aroundLanded = (older: Older, page: Message[], latest: readonly Message[] | undefined): Older =>
+  latestKept({ rows: page, to: page.at(-1)?.createdAt, done: false, epoch: older.epoch + 1 }, latest);
+
+/** An older page landed; `done`: it was the conversation's first. */
+export function olderLanded(older: Older, page: Message[], ask: PageAsk, done: boolean): Older {
+  if (ask.epoch !== older.epoch) return older;
+  // Asked with nothing above the latest page, it reaches that page's first message.
+  const to = older.to ?? latestStartOf(ask.latest);
+  return latestKept({ ...older, rows: mergeTimeline([...page, ...older.rows], []), to, done }, ask.latest);
+}
+
+/** A newer page landed under rows apart from the latest page. */
+export function newerLanded(older: Older, page: Message[], ask: PageAsk): Older {
+  if (ask.epoch !== older.epoch) return older;
+  const rows = mergeTimeline([...older.rows, ...page], []);
+  return latestKept({ ...older, rows, to: later(older.to, page.at(-1)?.createdAt) }, ask.latest);
+}
+
+/** Back to the latest page alone (the round button while apart). */
+export const latestOnly = (older: Older): Older => ({ ...NO_OLDER, epoch: older.epoch + 1 });
+
 export const GROUP_WINDOW_MS = 5 * 60_000;
 
 /** Same author again within 5 minutes, nothing special in between: the row drops its name and avatar. */
@@ -234,8 +365,14 @@ export type ChatRow =
       continued?: boolean;
       /** The message it groups under (what hangs under that one ends the run: `runAround`). */
       above?: Message;
-      /** Another agent's words it passes on (`relayedAnswers`): quoted at its top, their own row folded away. */
-      relay?: RelayedAnswer<Message>;
+      /** A consulted agent's words no message of its asker quotes: its question's pair row in their place. */
+      standIn?: RunConsultation;
+      /** The works its run handed over whose cards it draws (`placeConsults`). */
+      works?: readonly WorkView[];
+      /** Its run's questions drawn elsewhere here, space-joined: its pair row leaves them out. */
+      elsewhere?: string;
+      /** Talk rows right after it folded into its one line ("Theo and Iris ⇄ Atlas"): every one it stands for. */
+      talk?: TalkNotice[];
     };
 
 /** A row's key: an optimistic message keeps it when the server copy (same `clientId`) replaces it. */
@@ -462,6 +599,7 @@ export function questionOf(meta: Message["meta"]): AgentQuestion | null {
   const q = obj(meta?.question);
   if (!q || !str(q.id) || !str(q.text) || !str(q.agentId)) return null;
   const choices = Array.isArray(q.choices) ? q.choices.filter((c): c is string => typeof c === "string" && !!c) : [];
+  const shared = obj(q.sharedLocation);
   return {
     id: str(q.id),
     agentId: str(q.agentId),
@@ -477,13 +615,28 @@ export function questionOf(meta: Message["meta"]): AgentQuestion | null {
     ...(str(q.requestedForUserId) ? { requestedForUserId: str(q.requestedForUserId) } : {}),
     ...(q.withdrawn === true ? { withdrawn: true as const } : {}),
     ...(q.dismissed === true ? { dismissed: true as const } : {}),
+    // A request for the person's location (`ask_location`): Share and Decline on its card, never choices.
+    ...(q.kind === "location" ? { kind: "location" as const } : {}),
+    ...(shared
+      ? { sharedLocation: { address: str(shared.address) || null, approximate: shared.approximate === true } }
+      : {}),
   };
+}
+
+/**
+ * An Open card or a rule card says it all itself, as on the web (an Open card with no line of its own leads with its
+ * message's words): its message's text is the fallback for pushes.
+ */
+function cardSaysItAll(meta: Message["meta"]): boolean {
+  const card = actionCardOf(meta);
+  return card?.kind === "open_page" || card?.kind === "rule_choice";
 }
 
 /** A message the person never needs to read as text (the card says it all; a question's card repeats it). */
 export const hidesBody = (m: Message) =>
   Boolean(
     approvalIdOf(m.meta) ||
+      cardSaysItAll(m.meta) ||
       secretRequestOf(m.meta) ||
       agentProposalOf(m.meta) ||
       stretchCardOf(m.meta) ||
@@ -696,6 +849,16 @@ export function bubbleFill(color: AgentColorName, tone: "light" | "strong", page
 }
 
 /**
+ * A bubble's face over its fill (ADR 0259): the same color a step lighter at the top left and a step darker at the
+ * bottom right, a light falling on it. Never as far as white, which read as a white bubble; a solid bubble (light
+ * words on it) and the dark page move less, so the words keep their contrast. As a `backgroundImage` over the fill.
+ */
+export function bubbleFace(fill: string, dark: boolean, solid = false): string {
+  const [up, down] = solid ? [0.08, 0.06] : dark ? [0.05, 0.08] : [0.35, 0.025];
+  return `linear-gradient(135deg, ${mixHex(fill, "#ffffff", up)}, ${mixHex(fill, "#000000", down)})`;
+}
+
+/**
  * A name's color in the bubbles: the deep end on a light page, the bright end on a dark one, each a step toward the
  * ink because amber, teal and an agent's own lighter colors are under AA on the bubble.
  */
@@ -790,6 +953,8 @@ export function threadFaces<T extends { type: string; id: string | null }>(parti
 export type Inline =
   | { kind: "text" | "bold" | "italic" | "code" | "mention"; text: string }
   | { kind: "link"; text: string; href: string }
+  /** A phone number in the words (`splitPhones`): a tap calls it. */
+  | { kind: "phone"; text: string; tel: string }
   /** An internal id (`splitIdRefs`, `code` when alone in a code span): the pill of what it names, or its text as written. */
   | { kind: "id"; text: string; id: string; code?: true }
   /** `#name` (`name` lower case): a channel link when it means a channel the viewer sees, else its text. */
@@ -1003,8 +1168,24 @@ export function agentsByHandleIn<A extends MentionAgent>(agentById: ReadonlyMap<
   return made;
 }
 
-/** Internal ids, then `#channel` references, then @mentions in the words between them. */
+/**
+ * Quotes first (`splitQuoted`: in italics between typographic marks), then internal ids, `#channel` references and
+ * @mentions in the words between them.
+ */
 function mentions(text: string, out: Inline[], kind: "text" | "bold" | "italic") {
+  for (const part of splitQuoted(text)) {
+    if (!part.quoted) {
+      refs(part.text, out, kind);
+      continue;
+    }
+    out.push({ kind: "italic", text: OPEN_QUOTE });
+    refs(part.text, out, "italic");
+    out.push({ kind: "italic", text: CLOSE_QUOTE });
+  }
+}
+
+/** Internal ids, then `#channel` references, then @mentions in the words between them. */
+function refs(text: string, out: Inline[], kind: "text" | "bold" | "italic") {
   for (const piece of splitIdRefs(text)) {
     if (piece.id !== undefined) {
       out.push({ kind: "id", text: piece.text, id: piece.id });
@@ -1022,11 +1203,17 @@ function atMentions(text: string, out: Inline[], kind: "text" | "bold" | "italic
   for (const match of text.matchAll(MENTION)) {
     const prefix = match[1] ?? "";
     const start = (match.index ?? 0) + prefix.length;
-    if (start > last) out.push({ kind, text: text.slice(last, start) });
+    if (start > last) phones(text.slice(last, start), out, kind);
     out.push({ kind: "mention", text: `@${match[2] ?? ""}` });
     last = start + 1 + (match[2]?.length ?? 0);
   }
-  if (last < text.length) out.push({ kind, text: text.slice(last) });
+  if (last < text.length) phones(text.slice(last), out, kind);
+}
+
+/** Plain words, their phone numbers apart (`splitPhones`). */
+function phones(text: string, out: Inline[], kind: "text" | "bold" | "italic") {
+  for (const part of splitPhones(text))
+    out.push(part.tel ? { kind: "phone", text: part.text, tel: part.tel } : { kind, text: part.text });
 }
 
 /** Only these open from a message; anything else stays plain text. */
@@ -1161,7 +1348,11 @@ function plainBlocks(body: string): Block[] {
 function textBlocks(chunk: string, out: Block[]) {
   let para: string[] = [];
   const flush = () => {
-    if (para.length) out.push({ kind: "paragraph", inline: parseInline(para.join("\n")) });
+    const text = para.join("\n");
+    // A paragraph that is one quotation (a message the agent sent, a caption) reads as a quote, its marks left out.
+    const quoted = para.length ? wholeQuote(text) : null;
+    if (quoted) out.push({ kind: "quote", inline: parseInline(quoted) });
+    else if (para.length) out.push({ kind: "paragraph", inline: parseInline(text) });
     para = [];
   };
   const lines = chunk.split("\n");

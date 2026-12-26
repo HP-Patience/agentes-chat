@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
@@ -74,8 +75,39 @@ export async function appliedMigrations(db: Database): Promise<AppliedMigration[
   return list.map((r) => ({ hash: r.hash, createdAt: Number(r.created_at) }));
 }
 
-/** Boot guard: throws (before anything is migrated) when the database and this build disagree. */
+/** Recognize only the exact four fork migrations after the common prefix, including a partial application. */
+function forkSuffix(applied: AppliedMigration[], known: KnownMigration[], folder: string) {
+  const forkAt = known.findIndex((m) => m.tag === "0375_live_activity_channels");
+  if (forkAt < 0 || !known.some((m) => m.tag === "0421_fork_compatibility")) return [];
+  if (checkMigrations(applied.slice(0, forkAt), known.slice(0, forkAt))) return [];
+  const suffix = applied.slice(forkAt);
+  const legacy = `${folder}/fork-before-0421`;
+  const entries = JSON.parse(readFileSync(`${legacy}/journal.json`, "utf8")) as { tag: string; when: number }[];
+  if (suffix.length > entries.length) return [];
+  const matches = suffix.every((row, i) => {
+    const entry = entries[i];
+    if (!entry || row.createdAt !== entry.when) return false;
+    const source = readFileSync(`${legacy}/${entry.tag}.sql`, "utf8").replaceAll("\r\n", "\n");
+    return [source, source.replaceAll("\n", "\r\n")].some(
+      (text) => row.hash === createHash("sha256").update(text).digest("hex"),
+    );
+  });
+  return matches ? suffix : [];
+}
+
+/** Validate the journal under the migrations lock and retire the exact legacy fork suffix before replaying upstream. */
 export async function assertMigrationsMatch(db: Database, migrationsFolder: string) {
-  const problem = checkMigrations(await appliedMigrations(db), knownMigrations(migrationsFolder));
-  if (problem) throw new MigrationMismatchError(problem);
+  const applied = await appliedMigrations(db);
+  const known = knownMigrations(migrationsFolder);
+  const problem = checkMigrations(applied, known);
+  if (!problem) return;
+  const suffix = forkSuffix(applied, known, migrationsFolder);
+  if (!suffix.length) throw new MigrationMismatchError(problem);
+  // The original SQL stays archived. Its schema and data stay in place and 0421 adopts them idempotently.
+  await db.execute(
+    sql`delete from drizzle.__drizzle_migrations where ${sql.join(
+      suffix.map((row) => sql`(hash = ${row.hash} and created_at = ${row.createdAt})`),
+      sql` or `,
+    )}`,
+  );
 }

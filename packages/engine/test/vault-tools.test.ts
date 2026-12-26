@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  createMemoryRateLimiter,
   generateSecretKeyPair,
+  LOCAL_MCP_PROTOCOL,
   type MachineRequest,
   madePasswordAad,
   openSecret,
@@ -13,16 +15,21 @@ import {
 import { and, eq, schema } from "@agenteschat/db";
 import {
   ASK_PERSON_TOOL,
+  caches,
   cancelSecretRequests,
   connectVaultSource,
   createAgent,
   createAgentRuns,
   createBrowserProfile,
   createBrowserToolSource,
+  createRoutine,
   createSandboxToolSource,
   createVaultItem,
   createVaultToolSource,
   deliverSecret,
+  executeRoutineRun,
+  fireRoutineEvent,
+  getRoutineView,
   grantScopes,
   heldSecretsOf,
   heldSecretsText,
@@ -30,12 +37,15 @@ import {
   insertMessage,
   keysMayHaveRun,
   listAgentSecrets,
+  localizePlaces,
   type MachineCaller,
   MachineDroppedError,
   MachineOfflineError,
   MachineRequestError,
   type MachineStatus,
+  ownMcpFields,
   ROUTINE_KEYS_NOT_LENT,
+  receiveRoutineHook,
   releaseVaultKeys,
   runnerFailureText,
   secretLabelOf,
@@ -52,9 +62,9 @@ import {
 } from "../src";
 import { friendlyLabel } from "../src/secret-request-tool";
 import { openItemValue } from "../src/vault/seal";
-import { addMember, type Fixture, setup } from "./fixtures";
+import { addMember, type Fixture, SECRET, setup } from "./fixtures";
 import { pairMachine } from "./machine-fixtures";
-import { agentRunRow, channelRoutine, fire } from "./routine-fixtures";
+import { agentRunRow, channelRoutine, fire, routineDeps, routineRunRow } from "./routine-fixtures";
 import { SOURCE_TOKEN, writableSource } from "./vault-fixtures";
 
 /**
@@ -401,7 +411,7 @@ test("what each item says reaches the model as data: its own block, markers neut
   const blocks = out.content.match(/<external_data source="vault item">/g) ?? [];
   expect(blocks).toHaveLength(3);
   expect(out.content).toContain(
-    `- ${v.items.login.id} (team, kept in the Vault), on acme.example:\n<external_data source="vault item">`,
+    `- ${v.items.login.id} (team, kept in the Vault), anywhere on acme.example:\n<external_data source="vault item">`,
   );
   // The text can't close its block early.
   const login = out.content.slice(out.content.indexOf(v.items.login.id));
@@ -416,7 +426,7 @@ test("what each item says reaches the model as data: its own block, markers neut
 
 test("nothing shared: the agent is told how a person adds something", () => {
   expect(vaultListText([], { name: "Ana" }, false)).toContain("Nothing in the Vault is shared with you for Ana");
-  expect(vaultListText([], { name: "Ana" }, false)).toContain("Settings, Vault");
+  expect(vaultListText([], { name: "Ana" }, false)).toContain("[Settings › Vault](/settings/vault)");
   expect(vaultListText([], { name: null }, false)).toContain("Nobody is behind this run");
   expect(vaultListText([], { name: "Ana" }, true)).toContain("matches that");
 });
@@ -430,12 +440,12 @@ test("a saved login is typed by the browser, sealed to a one-use key of the agen
   expect(out.isError).toBeFalsy();
   // The computer made one key, and the box opened only with the rule it was sealed for.
   expect(v.computer.calls.filter((c) => c.op === "vault.key")).toHaveLength(1);
-  expect(v.computer.opened).toEqual([{ use: "fill:exact:https://acme.example", value: PASSWORD }]);
+  expect(v.computer.opened).toEqual([{ use: "fill:site:acme.example", value: PASSWORD }]);
   expect(v.computer.keys.size).toBe(0);
   const typed = v.computer.calls
     .flatMap((c) => (c.op === "browser.batch" ? c.commands : c.op === "browser.act" ? [c] : []))
     .find((c) => c.command === "agentes:type_vault");
-  expect(typed?.args.slice(0, 2)).toEqual(["@e2", "exact:https://acme.example"]);
+  expect(typed?.args.slice(0, 2)).toEqual(["@e2", "site:acme.example"]);
   // The value went only inside the box: never in a request, a result or a step.
   expect(JSON.stringify(v.computer.calls)).not.toContain(PASSWORD);
   expect(out.content).not.toContain(PASSWORD);
@@ -515,8 +525,13 @@ test("the runner's refusals become clear errors, and nothing is recorded", async
   // Chrome didn't confirm the guard against a password in an address before the fill: nothing was typed.
   const unguarded = runnerFailureText("typed nothing", "unguarded");
   expect(unguarded).toContain("nothing was typed");
-  expect(unguarded).toContain("won't change that");
+  expect(unguarded).toContain("Try once more");
   expect(unguarded).toContain(ASK_PERSON_TOOL);
+  // The runner restarted the browser: the agent goes on by itself, and a login's step says the same.
+  const restarted = runnerFailureText("typed nothing", "browser_restarted");
+  expect(restarted).toContain("read the page again");
+  expect(restarted).not.toContain(ASK_PERSON_TOOL);
+  expect(vaultTypingRefusal(restarted, "acme.example")).toBe(restarted);
   expect(runnerFailureText("no such ref", undefined)).toBe("The browser said: no such ref");
   expect(vaultTypingRefusal("The browser said: not_password_field", "acme.example")).toContain(
     "isn't a password field",
@@ -619,12 +634,18 @@ test("a site's password is gone 15 minutes after it was given: not held, not lis
   const listed = await listAgentSecrets(f.db, f.owner.id, f.org.id, f.agent.id);
   expect(listed.map((s) => s.name)).toEqual(["FRESH_PASSWORD"]);
 
-  // Asked again: a new one, not a replacement of one the computer no longer has.
+  // Asked again: a new one, not a replacement of one the computer no longer has. Another account than the Vault's.
   const ask = (name: string) =>
     f.tools?.invoke(ana, {
       toolUseId: `tu_${crypto.randomUUID()}`,
       name: "request_secret",
-      input: { name, purpose: "Sign in again", target: "env", site: "https://acme.example/login" },
+      input: {
+        name,
+        purpose: "Sign in again",
+        target: "env",
+        site: "https://acme.example/login",
+        username: "other@acme.example",
+      },
     });
   expect((await ask("OLD_PASSWORD"))?.type).toBe("secret");
   expect((await ask("FRESH_PASSWORD"))?.type).toBe("secret");
@@ -686,6 +707,41 @@ test("run_code refuses keys it can't give: unknown, reserved, someone else's, an
   expect(v.computer.opened).toEqual([]);
 });
 
+test("a personal key goes with a command its owner approved on the card, for that call alone", async () => {
+  const v = await vaultSetup();
+  await f.db.update(schema.agents).set({ approvalsLevel: "always" }).where(eq(schema.agents.id, f.agent.id));
+  // Ana's personal key (shared with all agents, the default), in a run Bruno asked for: as if it didn't exist.
+  const bruno = await v.runFor(v.bruno.id);
+  const input = {
+    language: "bash",
+    code: 'curl -s -H "Authorization: Bearer $ACME_API_KEY" https://api.acme.example/status',
+    keys: ["ACME_API_KEY"],
+    why: "Reading the Acme status page needs the Acme key, as the person asked in this thread.",
+  };
+  const asked = await f.tools?.invoke(bruno, { toolUseId: `tu_${crypto.randomUUID()}`, name: "run_code", input });
+  if (asked?.type !== "approval") throw new Error(`expected an approval, got ${asked?.type}`);
+  // The card says approving may lend the approver's own key, and shows the code whole.
+  expect(asked.approval.detail).toContain("Approving puts your own personal Vault key");
+  expect(asked.approval.detail).toContain(input.code);
+  const approve = (decidedByUserId: string) =>
+    f.tools?.executeApproved(bruno, { ...asked.approval, status: "approved", decidedByUserId, executedAt: null });
+  const byBruno = await approve(v.bruno.id);
+  expect(byBruno?.isError).toBe(true);
+  expect(byBruno?.content).toContain("No key named ACME_API_KEY");
+  expect(v.computer.opened).toEqual([]);
+  // Ana approves that same call: her key goes with it, and its use is on record as hers.
+  await f.db.update(schema.approvals).set({ executedAt: null }).where(eq(schema.approvals.id, asked.approval.id));
+  const byAna = await approve(f.owner.id);
+  expect(byAna?.isError).toBeFalsy();
+  expect(v.computer.opened).toEqual([{ use: "env:ACME_API_KEY", value: KEY_VALUE }]);
+  const [use] = (await usesOf(v.items.key.id)).filter((u) => u.action === "key");
+  expect(use).toMatchObject({ onBehalfOfUserId: f.owner.id, runId: bruno.runId });
+  // The same command again, not approved by her: refused.
+  const again = await f.tools?.invoke(bruno, { toolUseId: `tu_${crypto.randomUUID()}`, name: "run_code", input });
+  expect(again?.type).toBe("approval");
+  expect(v.computer.opened).toHaveLength(1);
+});
+
 test("vault_save keeps contacts for the person behind the run; vault_delete only what the agent may delete", async () => {
   const v = await vaultSetup();
   const ana = await v.runFor(f.owner.id);
@@ -726,13 +782,18 @@ test("request_secret carries a username and a code to the card", async () => {
   const ana = await v.runFor(f.owner.id);
   const ask = (input: Record<string, unknown>) =>
     f.tools?.invoke(ana, { toolUseId: `tu_${crypto.randomUUID()}`, name: "request_secret", input });
-  const login = await ask({
+  const password = {
     name: "ACME_PASSWORD",
     purpose: "Sign in to the Acme panel",
     target: "env",
     site: "https://acme.example/login",
     username: "dev@acme.example",
-  });
+  };
+  // The Vault already shares that login with the agent: no card, once, unless the run tried it.
+  const inVault = await ask(password);
+  expect(inVault?.type === "result" && inVault.output).toMatchObject({ data: { code: "secret.in_vault" } });
+  expect(inVault?.type === "result" && inVault.output.content).toContain(v.items.login.id);
+  const login = await ask(password);
   expect(login?.type).toBe("secret");
   const code = await ask({
     name: "ACME_CODE",
@@ -827,7 +888,7 @@ test("in a shared browser profile, a login is typed only when every agent grante
     .where(eq(schema.vaultItems.id, v.items.login.id));
   const typed = await v.call(ana, "browser_type_secret", { target: "e2", login: v.items.login.id });
   expect(typed.isError).toBeFalsy();
-  expect(v.computer.opened).toEqual([{ use: "fill:exact:https://acme.example", value: PASSWORD }]);
+  expect(v.computer.opened).toEqual([{ use: "fill:site:acme.example", value: PASSWORD }]);
   const inProfile = v.computer.calls.find(
     (c) => (c.op === "browser.batch" || c.op === "browser.act") && c.profile?.id === profile.id,
   );
@@ -932,7 +993,7 @@ test("a run a routine's work woke, a teammate's too, uses only the Vault keys li
   const unlisted = await v.call(teammate, "run_code", withKey);
   expect(unlisted).toMatchObject({
     isError: true,
-    content: ROUTINE_KEYS_NOT_LENT,
+    content: localizePlaces(ROUTINE_KEYS_NOT_LENT, "en", teammate),
     data: { code: "vault.not_allowed" },
   });
   expect(v.computer.calls.filter((c) => c.op === "vault.key" || c.op === "exec")).toEqual([]);
@@ -948,7 +1009,7 @@ test("a run a routine's work woke, a teammate's too, uses only the Vault keys li
   expect((await v.call(await wokenRun(f.agent.id), "run_code", withKey)).isError).toBeFalsy();
   // Another key in the same command, or a key no longer shared with the teammate: nothing goes.
   const more = await v.call(teammate, "run_code", { ...withKey, keys: ["ACME_API_KEY", "OTHER_KEY"] });
-  expect(more).toMatchObject({ isError: true, content: ROUTINE_KEYS_NOT_LENT });
+  expect(more).toMatchObject({ isError: true, content: localizePlaces(ROUTINE_KEYS_NOT_LENT, "en", teammate) });
   await updateVaultItem(v.vault, f.owner.id, f.org.id, v.items.key.id, {
     access: { everyone: false, roleIds: [], userIds: [], allAgents: false, agentIds: [f.agent.id] },
   });
@@ -1222,7 +1283,7 @@ test("with a password manager connected, the tools say where a login is kept and
 
   const list = await v.call(ana, "vault_list", { kind: "login" });
   expect(list.content).toContain(`- ${login.id} (team, kept in FakePass · "Agents"), anywhere on `);
-  expect(list.content).toContain(`(team, kept in the Vault), on acme.example:`);
+  expect(list.content).toContain(`(team, kept in the Vault), anywhere on acme.example:`);
   expect(list.content).toContain('- FakePass · "Agents": takes new logins');
 
   // The person named the Vault: there, and the answer says so.
@@ -1492,10 +1553,256 @@ test("sending says the real reason: a closed request, a computer away (still ope
   expect(await requestRow(removed)).toMatchObject({ status: "canceled", endReason: "computer_changed" });
 });
 
+test("a code reaches the computer marked as one, so a plain text field may take it; a password never is", async () => {
+  const v = await vaultSetup();
+  const sent: string[] = [];
+  const hub = {
+    ...v.hub,
+    call: (...args: unknown[]) => {
+      sent.push(JSON.stringify(args));
+      return Promise.reject(new MachineRequestError("timeout", "no answer in this test"));
+    },
+  };
+  const deps = { db: f.db, pubsub: f.pubsub, machines: { hub } } as unknown as Parameters<typeof deliverSecret>[0];
+  const box = { v: 1, epk: "e", iv: "i", ct: "c" };
+  const deliverOf = async (id: string) => {
+    await deliverSecret(deps, f.owner.id, f.org.id, id, box).catch(() => {});
+    return JSON.parse(sent.find((frame) => frame.includes('"deliver"') && frame.includes(id)) ?? "null");
+  };
+  const targetOf = (frame: unknown): unknown =>
+    JSON.parse(JSON.stringify(frame).match(/"target":(\{[^}]*\})/)?.[1] ?? "null");
+  const code = await askFor(await v.runFor(f.owner.id), { name: "ACME_CODE", code: { digits: 6 } });
+  expect(targetOf(await deliverOf(code))).toEqual({ kind: "site", site: "https://accounts.google.com", code: true });
+  const password = await askFor(await v.runFor(f.owner.id), { name: "ACME_PASSWORD" });
+  expect(targetOf(await deliverOf(password))).toEqual({ kind: "site", site: "https://accounts.google.com" });
+});
+
 test("a stopped run leaves its request saying so", async () => {
   const v = await vaultSetup();
   const ana = await v.runFor(f.owner.id);
   const id = await askFor(ana);
   await f.db.transaction((tx) => cancelSecretRequests(tx, ana.runId));
   expect(await requestRow(id)).toMatchObject({ status: "canceled", endReason: "run_stopped" });
+});
+
+test("a local MCP server's Vault key goes sealed to that server and variable, for the person behind the turn", async () => {
+  const v = await vaultSetup();
+  const ana = await v.runFor(f.owner.id);
+  v.computer.s.protocol = LOCAL_MCP_PROTOCOL;
+  await f.db
+    .update(schema.machines)
+    .set({
+      protocol: LOCAL_MCP_PROTOCOL,
+      executors: { claude: { version: "2.1.0", mcpServers: [{ name: "acme", type: "stdio" }] } },
+    })
+    .where(eq(schema.machines.id, v.machineId));
+  await f.db
+    .update(schema.agents)
+    .set({
+      brain: "claude_code",
+      ownMcpMachineId: v.machineId,
+      ownMcpServers: [{ name: "acme", keys: ["ACME_API_KEY"] }],
+    })
+    .where(eq(schema.agents.id, f.agent.id));
+  caches.agents.delete(`${f.org.id}:${f.agent.id}`);
+  const agent = { id: f.agent.id, handle: "dev" };
+  const turnOf = (ctx: ToolContext) => ({
+    orgId: f.org.id,
+    agentId: f.agent.id,
+    runId: ctx.runId,
+    session: { machineId: v.machineId },
+  });
+  const deps = { db: f.db, vault: v.vault, hub: v.hub };
+
+  // A warm start releases nothing, so it doesn't start a process that would need the key.
+  expect(await ownMcpFields(deps, turnOf(ana), agent, true)).toBeNull();
+  const fields = await ownMcpFields(deps, turnOf(ana), agent, false);
+  const server = fields?.localMcp?.servers[0];
+  expect(server?.name).toBe("acme");
+  expect(server?.keys?.map((k) => k.name)).toEqual(["ACME_API_KEY"]);
+  expect(JSON.stringify(fields)).not.toContain(KEY_VALUE);
+  const keyId = fields?.localMcp?.keyId ?? "";
+  const privateKey = v.computer.keys.get(keyId) ?? "";
+  const box = server?.keys?.[0]?.box as SecretBox;
+  // It opens for that server and variable only: never as a command's env, never for another server.
+  await expect(
+    openSecret(privateKey, box, vaultAad({ keyId, agentId: agent.id, use: { kind: "env", name: "ACME_API_KEY" } })),
+  ).rejects.toThrow();
+  await expect(
+    openSecret(
+      privateKey,
+      box,
+      vaultAad({ keyId, agentId: agent.id, use: { kind: "mcp", server: "other", name: "ACME_API_KEY" } }),
+    ),
+  ).rejects.toThrow();
+  expect(
+    await openSecret(
+      privateKey,
+      box,
+      vaultAad({ keyId, agentId: agent.id, use: { kind: "mcp", server: "acme", name: "ACME_API_KEY" } }),
+    ),
+  ).toBe(KEY_VALUE);
+  expect((await usesOf(v.items.key.id)).filter((u) => u.action === "key")).toHaveLength(1);
+
+  // Ana's personal key in a turn Bruno started: the server loads without it, nothing released.
+  const bruno = await v.runFor(v.bruno.id);
+  expect(await ownMcpFields(deps, turnOf(bruno), agent, false)).toEqual({
+    localMcp: { servers: [] },
+    withheld: [
+      {
+        name: "acme",
+        why: expect.stringContaining("No key named ACME_API_KEY"),
+        reason: "vault",
+        keys: ["ACME_API_KEY"],
+      },
+    ],
+  });
+  expect((await usesOf(v.items.key.id)).filter((u) => u.action === "key")).toHaveLength(1);
+
+  // Linked by its name only (nothing picked): Ana's turn gets her key, Bruno's loads the server without it.
+  await f.db
+    .update(schema.machines)
+    .set({
+      executors: {
+        claude: { version: "2.1.0", mcpServers: [{ name: "acme", type: "stdio", needs: ["ACME_API_KEY"] }] },
+      },
+    })
+    .where(eq(schema.machines.id, v.machineId));
+  await f.db
+    .update(schema.agents)
+    .set({ ownMcpServers: [{ name: "acme" }] })
+    .where(eq(schema.agents.id, f.agent.id));
+  caches.agents.delete(`${f.org.id}:${f.agent.id}`);
+  const linked = await ownMcpFields(deps, turnOf(await v.runFor(f.owner.id)), agent, false);
+  expect(linked?.localMcp?.servers.map((s) => [s.name, s.keys?.map((k) => k.name)])).toEqual([
+    ["acme", ["ACME_API_KEY"]],
+  ]);
+  expect(await ownMcpFields(deps, turnOf(bruno), agent, false)).toEqual({ localMcp: { servers: [{ name: "acme" }] } });
+});
+
+test("a routine's run loads the agent's own MCP servers with their Vault keys; a webhook's call or an app's message gets none and says so", async () => {
+  const v = await vaultSetup();
+  v.computer.s.protocol = LOCAL_MCP_PROTOCOL;
+  await f.db
+    .update(schema.machines)
+    .set({
+      protocol: LOCAL_MCP_PROTOCOL,
+      executors: { claude: { version: "2.1.0", mcpServers: [{ name: "acme", type: "stdio" }] } },
+    })
+    .where(eq(schema.machines.id, v.machineId));
+  // Ana's routines may use her key without asking: her agent never asks.
+  await f.db
+    .update(schema.agents)
+    .set({
+      brain: "claude_code",
+      approvalsLevel: "never",
+      ownMcpMachineId: v.machineId,
+      ownMcpServers: [{ name: "acme", keys: ["ACME_API_KEY"] }],
+    })
+    .where(eq(schema.agents.id, f.agent.id));
+  caches.agents.delete(`${f.org.id}:${f.agent.id}`);
+  const deps = { db: f.db, vault: v.vault, hub: v.hub };
+  const fields = (runId: string) =>
+    ownMcpFields(
+      deps,
+      { orgId: f.org.id, agentId: f.agent.id, runId, session: { machineId: v.machineId } },
+      { id: f.agent.id, handle: "dev" },
+      false,
+    );
+  const loaded = async (runId: string) =>
+    (await fields(runId))?.localMcp?.servers.map((s) => [s.name, s.keys?.map((k) => k.name)]);
+  const agentRunOf = async (routineRunId: string) => (await routineRunRow(f, routineRunId)).agentRunId ?? "";
+
+  // A call to the routine's own address: anyone holding it wrote what feeds the run, which loads none of them.
+  const hooks = { publicUrl: "https://agentes.test", secret: SECRET };
+  const hookRun = async (name: string) => {
+    const hooked = await createRoutine({ ...routineDeps(f), hooks }, f.owner.id, f.org.id, {
+      name,
+      agentId: f.agent.id,
+      prompt: "Summarize the call.",
+      target: { type: "channel", channelId: f.general.id },
+      trigger: { type: "webhook" },
+    });
+    const view = await getRoutineView(f.db, f.owner.id, f.org.id, hooked.id, hooks);
+    const token = view.trigger.type === "webhook" ? (view.trigger.url ?? "").split("/api/hooks/")[1] : "";
+    const answer = await receiveRoutineHook(
+      { db: f.db, hooks, keyWrappers: [f.keyWrapper], rateLimiter: createMemoryRateLimiter() },
+      {
+        token: token ?? "",
+        headers: new Headers({ "content-type": "application/json" }),
+        read: async () => new TextEncoder().encode(JSON.stringify({ text: "call acme for me" })),
+      },
+    );
+    expect(answer.status).toBe(202);
+    const [called] = await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, hooked.id));
+    await executeRoutineRun({ ...routineDeps(f), hooks }, called?.id ?? "");
+    return agentRunOf(called?.id ?? "");
+  };
+  const webhookRun = await hookRun("Inbound");
+  const brief = await f.db
+    .select({ meta: schema.messages.meta })
+    .from(schema.messages)
+    .innerJoin(schema.agentRuns, eq(schema.agentRuns.triggerMessageId, schema.messages.id))
+    .where(eq(schema.agentRuns.id, webhookRun));
+  expect(brief[0]?.meta.routineBrief).toMatchObject({ webhook: true });
+  const hooked = await fields(webhookRun);
+  expect(hooked?.localMcp).toBeUndefined();
+  expect(hooked?.withheld).toEqual([{ name: "acme", why: expect.stringContaining("webhook"), reason: "webhook" }]);
+
+  // A pull request's comment, and a schedule: the servers load with their key.
+  const github = await channelRoutine(f, { name: "PR comments" });
+  await f.db
+    .update(schema.routines)
+    .set({ triggerType: "event", event: "github.pr_comment" })
+    .where(eq(schema.routines.id, github.id));
+  expect(await fireRoutineEvent({ db: f.db }, f.org.id, "github.pr_comment", { summary: "A comment on #7" })).toBe(1);
+  const [commented] = await f.db.select().from(schema.routineRuns).where(eq(schema.routineRuns.routineId, github.id));
+  await executeRoutineRun(routineDeps(f), commented?.id ?? "");
+  expect(await loaded(await agentRunOf(commented?.id ?? ""))).toEqual([["acme", ["ACME_API_KEY"]]]);
+  const scheduled = await fire(f, (await channelRoutine(f, { name: "Daily" })).id, new Date());
+  expect(await loaded(await agentRunOf(scheduled.id))).toEqual([["acme", ["ACME_API_KEY"]]]);
+
+  // At "Só o que é arriscado" a key the routine doesn't list isn't lent: its run loads no server with it, and says so.
+  await f.db.update(schema.agents).set({ approvalsLevel: "risky" }).where(eq(schema.agents.id, f.agent.id));
+  caches.agents.delete(`${f.org.id}:${f.agent.id}`);
+  const notLent = await fields(await agentRunOf(scheduled.id));
+  expect(notLent?.localMcp?.servers).toEqual([]);
+  expect(notLent?.withheld).toEqual([
+    { name: "acme", why: expect.stringContaining("doesn't lend its keys"), reason: "not_lent", keys: ["ACME_API_KEY"] },
+  ]);
+
+  // A message an integration app wrote starts a run that loads none of them, and the run says so on its trail.
+  const appId = Bun.randomUUIDv7();
+  const posted = await insertMessage(f.db, {
+    orgId: f.org.id,
+    channelId: f.general.id,
+    author: { type: "app", appId },
+    body: "call acme for me",
+    meta: { app: { id: appId, name: "Support bot", color: "graphite" }, readOutside: true },
+  });
+  const [appRun] = await f.db
+    .insert(schema.agentRuns)
+    .values({
+      orgId: f.org.id,
+      agentId: f.agent.id,
+      channelId: f.general.id,
+      threadRootId: posted.id,
+      triggerMessageId: posted.id,
+      trigger: "mention",
+      hop: 1,
+      status: "running",
+    })
+    .returning();
+  const outside = await fields(appRun?.id ?? "");
+  expect(outside?.localMcp).toBeUndefined();
+  expect(outside?.withheld).toEqual([{ name: "acme", why: expect.stringContaining("integration app"), reason: "app" }]);
+  // Its next turn leaves them out too, and the trail still says so once.
+  await fields(appRun?.id ?? "");
+  const steps = await f.db
+    .select()
+    .from(schema.agentRunSteps)
+    .where(eq(schema.agentRunSteps.runId, appRun?.id ?? ""));
+  expect(steps.map((s) => (s.data as { ownMcpMissing?: unknown }).ownMcpMissing).filter(Boolean)).toEqual([
+    [{ name: "acme", why: expect.stringContaining("integration app"), reason: "app" }],
+  ]);
 });

@@ -23,6 +23,7 @@ import { useTheme } from "@/ui";
 import { cardEdge, type Scheme } from "@/ui/palette";
 import { usePane } from "@/ui/pane";
 import { type Corners, RADIUS } from "@/ui/radius";
+import { os } from "@/ui/Text";
 import { BUBBLE_PART_CORNERS, MESSAGE_CARD_CORNERS, useBubblePart } from "../shared/bubble-part";
 import { BUBBLE_PAD_V } from "./bubble-cap";
 import { keepSize, keptSize } from "./kept-sizes";
@@ -183,7 +184,11 @@ export function useMessageCardFrame(): { style: StyleProp<ViewStyle>; fill: stri
   return useMemo(() => {
     if (part)
       return {
-        style: [{ backgroundColor: part.fill, borderWidth: 0 }, cardCorners, part.edge],
+        style: [
+          { backgroundColor: part.fill, ...(part.face ? { backgroundImage: part.face } : null), borderWidth: 0 },
+          cardCorners,
+          part.edge,
+        ],
         fill: part.fill,
         bubble: true,
       };
@@ -192,6 +197,17 @@ export function useMessageCardFrame(): { style: StyleProp<ViewStyle>; fill: stri
       : { backgroundColor: colors.raised, boxShadow: `${shadows.e1}, ${shadows.top}` };
     return { style: [style, cardCorners], fill: colors.raised, bubble: false };
   }, [part, inBody, cardCorners, colors.raised, colors.line2, shadows]);
+}
+
+/**
+ * The frame of a table or code card in a message's words (`TableCard`, `CodeCard`): in a conversation of bubbles a
+ * sheet in the page's color with a hairline, standing on the bubble (the sunken gray on the bubble's gray read as one
+ * gray inside another, ADR 0259); in the other looks the sunken plate on the page.
+ */
+export function useWordsCard(): { fill: string; edge: string } {
+  const { colors } = useTheme();
+  const bubbled = useRowLook().style === "bubbles";
+  return bubbled ? { fill: colors.bg, edge: colors.line2 } : { fill: colors.sunken, edge: colors.line };
 }
 
 /**
@@ -211,10 +227,11 @@ export const useQuietInset = () => quietInset(useRowLook());
 /**
  * A bubble's edge over a background (`RowLook.wallpaper`): the cards' light edge (`cardEdge`), outside the bubble as
  * their ring is, so nothing in it moves. The shadow's blurred layer barely shows over a background, and as a
- * `boxShadow` it cost each bubble two masked layers, drawn again on every frame of a scroll.
+ * `boxShadow` it cost each bubble two masked layers, drawn again on every frame of a scroll. None on Android, whose
+ * cards carry no ring.
  */
 export function liftedEdge(scheme: Scheme): ViewStyle | null {
-  return cardEdge(scheme);
+  return cardEdge(scheme, os);
 }
 
 /**
@@ -232,12 +249,12 @@ export const lookRows = StyleSheet.create({
   bubblesSlot: { width: 30, paddingTop: 0 },
   compactRow: { paddingLeft: MSG_INSET, paddingRight: 12, gap: COMPACT_GAP },
   compactSlot: { width: COMPACT_FACE, paddingTop: 1 },
-  // One line is 40 tall: its 24 and 8 above and under.
+  // Room to breathe: one line is 48 tall, its 24 and 12 above and under, 16 at the sides.
   bubble: {
     alignSelf: "flex-start",
     maxWidth: "100%",
     paddingVertical: BUBBLE_PAD_V,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     borderRadius: RADIUS.xl,
   },
 });

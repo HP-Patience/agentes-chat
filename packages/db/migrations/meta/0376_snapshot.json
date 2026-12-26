@@ -1,6 +1,6 @@
 {
-  "id": "b2c16202-4b6a-49b6-b048-14e16a472021",
-  "prevId": "f4334709-1962-458b-a2e3-f0ef6165877f",
+  "id": "d42d902b-be6a-48c2-8e15-38c534d43f62",
+  "prevId": "7edc0c28-fea8-4603-8d9f-da17466df45b",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -288,6 +288,12 @@
         },
         "machine_id": {
           "name": "machine_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "own_mcp_machine_id": {
+          "name": "own_mcp_machine_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -1308,7 +1314,7 @@
       "checkConstraints": {
         "right_hand_brains_account_or_machine": {
           "name": "right_hand_brains_account_or_machine",
-          "value": "\"right_hand_brains\".\"brain\" = 'model' or \"right_hand_brains\".\"brain_account_id\" is not null or \"right_hand_brains\".\"machine_id\" is not null"
+          "value": "\"right_hand_brains\".\"brain_account_id\" is not null or \"right_hand_brains\".\"machine_id\" is not null"
         }
       },
       "isRLSEnabled": false
@@ -11354,12 +11360,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "endpoint": {
-          "name": "endpoint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "updated_by": {
           "name": "updated_by",
           "type": "text",
@@ -17284,6 +17284,88 @@
       },
       "isRLSEnabled": false
     },
+    "public.live_activity_channels": {
+      "name": "live_activity_channels",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "app_id": {
+          "name": "app_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "apns_sandbox": {
+          "name": "apns_sandbox",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "relay_instance_id": {
+          "name": "relay_instance_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "close_at": {
+          "name": "close_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "live_activity_channels_close_at_index": {
+          "name": "live_activity_channels_close_at_index",
+          "columns": [
+            {
+              "expression": "close_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "live_activity_channels_relay_instance_id_index": {
+          "name": "live_activity_channels_relay_instance_id_index",
+          "columns": [
+            {
+              "expression": "relay_instance_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.live_activity_devices": {
       "name": "live_activity_devices",
       "schema": "",
@@ -17323,6 +17405,19 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "channel_id": {
+          "name": "channel_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "broadcast": {
+          "name": "broadcast",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "widgets_dir": {
           "name": "widgets_dir",

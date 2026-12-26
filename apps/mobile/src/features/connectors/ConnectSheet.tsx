@@ -28,7 +28,7 @@ import {
   outcomeText,
   personalAllowed,
 } from "@agenteschat/client/lib/connected";
-import { sameServer } from "@agenteschat/client/lib/custom-tools";
+import { isServerUrl, KEY_GUIDES, type KeyGuideId, keyGuideOf, sameServer } from "@agenteschat/client/lib/custom-tools";
 import { knownErrorText, oauthReturnText } from "@agenteschat/client/lib/errors";
 import { ownerSplit } from "@agenteschat/client/lib/owner-split";
 import { can } from "@agenteschat/client/lib/permissions";
@@ -42,7 +42,6 @@ import {
   savedHeadersUnreadable,
 } from "@agenteschat/client/lib/request-headers";
 import { connectorName, scopeText } from "@agenteschat/client/lib/scopes";
-import { reviewDecisions, reviewToolsOf } from "@agenteschat/client/lib/tool-review";
 import { modeKey } from "@agenteschat/client/lib/workspace-mode";
 import { useQueryClient } from "@tanstack/react-query";
 import * as Clipboard from "expo-clipboard";
@@ -54,9 +53,8 @@ import Animated, { Easing, FadeIn, ZoomIn } from "react-native-reanimated";
 import { useOrg } from "@/providers/org";
 import {
   Button,
+  CodeWords,
   fieldText,
-  GroupedList,
-  GroupedRow,
   Icon,
   InfoHint,
   LineIcon,
@@ -72,7 +70,7 @@ import { useColors, useMeId, useOrgId } from "../shared/hooks";
 import { SheetTitle } from "../shared/PromptForm";
 import { errorHaptic, successHaptic } from "../shared/parts";
 import { useSheet } from "../shared/SheetHost";
-import { AgentLevelList, WaitTile } from "./Access";
+import { AgentLevelList } from "./Access";
 import { ConnectorIcon } from "./ConnectorIcon";
 import { useInstallGitHubAppHere } from "./GitHubApp";
 import { GithubOrgs } from "./GithubOrgs";
@@ -89,13 +87,13 @@ import {
   needsKeyText,
   stateOf,
 } from "./logic";
+import { connectorsHref } from "./nav";
 import { OwnClient } from "./OwnClient";
 import { Problem } from "./Problem";
 import { RequestHeaders } from "./RequestHeaders";
 import { RoutineOfferGroup, useRoutineOffer, useStartRoutine } from "./RoutineOffer";
 import { ADDRESS_STEPS, CATALOG_STEPS, doneSummary, firstStep, reviewTarget, STEP_KEYS, type Step } from "./review";
 import { ReviewStep } from "./ToolReview";
-import { openTools } from "./ToolsScreen";
 
 /**
  * What every step of one connect sheet repeats over its content: the service's mark (checked once it is connected),
@@ -198,10 +196,7 @@ export function ConnectSheet({
         : mode === "add"
           ? t("connectFlow.addTitle", { name: service })
           : service,
-    subtitle:
-      def.via === "composio"
-        ? `${t(`connectors.category.${def.category}`)} · ${t("connectors.composio.via")}`
-        : t(`connectors.category.${def.category}`),
+    subtitle: t(`connectors.category.${def.category}`),
     steps: CATALOG_STEPS,
   };
   const flow: Flow = {
@@ -257,7 +252,9 @@ export function AddressSheet({
           ? t("connectFlow.addTitle", { name: itemName(t, item) })
           : t("mobile.connectors.addressTitle"),
     subtitle: item?.viaComposio
-      ? t("connectors.composio.via")
+      ? item.def
+        ? t(`connectors.category.${item.def.category}`)
+        : undefined
       : (item?.server?.serverUrl ?? t("mobile.connectors.addressHelp")),
     steps: ADDRESS_STEPS,
   };
@@ -409,7 +406,7 @@ function AddressStep({ flow, initialUrl }: { flow: Flow; initialUrl: string }) {
   const [error, setError] = useState<string | null>(null);
   const next = () => {
     const address = url.trim();
-    if (!isHttpsUrl(address)) {
+    if (!isServerUrl(address)) {
       errorHaptic();
       return setError(t("mobile.connectors.addressInvalid"));
     }
@@ -434,7 +431,7 @@ function AddressStep({ flow, initialUrl }: { flow: Flow; initialUrl: string }) {
           autoCapitalize="none"
           autoCorrect={false}
           // An address handed in (the search's, a card's) waits on Continuar, the keyboard down.
-          autoFocus={!isHttpsUrl(initialUrl)}
+          autoFocus={!isServerUrl(initialUrl)}
           keyboardType="url"
           returnKeyType="next"
           onSubmitEditing={next}
@@ -514,9 +511,9 @@ function ConnectingStep({
 
 /**
  * The end of connecting, as on the web: a check, "<name> conectado" and who can use it with how many actions ask,
- * then "Pronto". A server whose tools no one gave a level yet says so instead, and "Continuar" saves the levels we
- * suggest: agents get none before that. "Ajustar" goes on to the detail. A personal one says its agents use it when
- * its person asks, in their own conversation.
+ * then "Pronto". A server's tools work as they come in (ADR 0016 addendum of 2026-12-09), so nothing waits here.
+ * "Ajustar" goes on to the detail. A personal one says its agents use it when its person asks, in their own
+ * conversation.
  */
 function DoneStep({
   connectionId,
@@ -535,108 +532,57 @@ function DoneStep({
   const sheet = useSheet();
   const orgId = useOrgId();
   const servers = useCustomServers(orgId);
-  const { save } = useCustomServerAction(orgId);
-  const [failed, setFailed] = useState<string | null>(null);
   const summary = doneSummary(t, reviewTarget(connectionId, def, servers.data, servers.isFetching));
-  const waiting = summary?.waiting ?? null;
-  // The routine it brings (ADR 0242); a server still waiting for its tools brings none yet.
-  const offer = useRoutineOffer(waiting ? null : def?.id);
+  // The routine it brings (ADR 0242).
+  const offer = useRoutineOffer(def?.id);
   const startRoutine = useStartRoutine();
-  const apply = (server: CustomServer) => {
-    setFailed(null);
-    save.mutate(
-      { id: server.id, label: server.label, tools: reviewDecisions(reviewToolsOf(t, server), {}, new Set()) },
-      {
-        onSuccess: () => {
-          successHaptic();
-          sheet.close();
-        },
-        onError: () => {
-          errorHaptic();
-          setFailed(t("mobile.connectors.review.saveFailed", { name }));
-        },
-      },
-    );
-  };
   return (
     <>
       <ConnectedNote
         name={name}
         text={
-          personal && summary && !waiting
+          personal && summary
             ? t(isGitHostConnector(def?.id) ? "connectors.personal.githubDone" : "connectors.personal.done")
             : (summary?.text ?? null)
         }
       />
       {summary?.unreadable ? <Problem text={t("toolReview.unreadable", { reason: summary.unreadable })} /> : null}
-      {failed ? <Problem key={failed} text={failed} /> : null}
-      {summary && !waiting ? <RoutineOfferGroup offer={offer} /> : null}
+      {summary ? <RoutineOfferGroup offer={offer} /> : null}
       <Button
         variant="primary"
         wide
-        label={waiting ? t("connectFlow.next") : t("connectFlow.done.ok")}
+        label={t("connectFlow.done.ok")}
         disabled={!summary}
         // Done waits for the routine's rows to load: pressed now, it would make nothing.
-        loading={save.isPending || (!waiting && offer.loading)}
+        loading={offer.loading}
         onPress={() => {
-          if (waiting) return apply(waiting);
           startRoutine(offer);
           sheet.close();
         }}
       />
-      <Button
-        variant="secondary"
-        wide
-        label={t("connectFlow.done.adjust")}
-        disabled={!summary || save.isPending}
-        onPress={onAdjust}
-      />
+      <Button variant="secondary" wide label={t("connectFlow.done.adjust")} disabled={!summary} onPress={onAdjust} />
     </>
   );
 }
 
 /**
- * Who uses a connection (one row per agent, the level as its value), the last step behind "Ajustar". What a server's
- * tools need from an admin is one row there (it opens Ferramentas); anyone else is told when they still wait for an
- * admin. Ferramentas, the account and Desconectar live on its screen.
+ * Who uses a connection (one row per agent, the level as its value), the last step behind "Ajustar". Ferramentas, the
+ * account and Desconectar live on its screen.
  */
 function WhoStep({ connectionId, item }: { connectionId: string; item?: ConnectedItem | undefined }) {
   const { t } = useTranslation();
-  const { org } = useOrg();
   const sheet = useSheet();
   const orgId = useOrgId();
   const catalog = useCatalog();
   const connections = useConnections(orgId);
   const servers = useCustomServers(orgId);
-  const me = useMeId() ?? "";
   const live =
     connectedItems(connections.data ?? [], servers.data ?? [], catalog.data?.connectors ?? []).find(
       (i) => i.id === connectionId,
     ) ?? item;
-  const admin = live ? connectionActs(live, me, can(org, "manage_connectors")).change : can(org, "manage_connectors");
-  const waiting = admin && live ? live.pending : 0;
   return (
     <>
       <AgentLevelList connectionId={connectionId} personal={Boolean(live?.ownerUserId)} />
-      {waiting > 0 ? (
-        // What the server's tools need from the person, one tap away, never in the way of finishing.
-        <GroupedList>
-          <GroupedRow
-            leading={<WaitTile />}
-            label={t("toolReview.decideTitle", { count: waiting })}
-            chevron
-            onPress={() => {
-              sheet.close();
-              openTools(connectionId);
-            }}
-          />
-        </GroupedList>
-      ) : null}
-      {live?.needsReview && !admin ? (
-        <Text variant="small" tone="muted">
-          {t("mobile.connectors.review.waiting")}
-        </Text>
-      ) : null}
       <Button variant="primary" wide label={t("mobile.connectors.done")} onPress={sheet.close} />
     </>
   );
@@ -775,11 +721,12 @@ function ConnectStep({
   const [own, setOwn] = useState(false);
   const busy = start.isPending || complete.isPending || withKey.isPending || connect.isPending || installer.busy;
   const serverUrl = fixed ?? (def?.kind === "remote_mcp" ? def.serverUrl : url.trim());
-  const shownName = name || serverUrl.replace(/^https:\/\//, "").split("/")[0] || "";
+  const shownName = name || serverUrl.replace(/^https?:\/\//i, "").split("/")[0] || "";
   // A Telegram bot connects with the token @BotFather gives, not an API key.
   const telegram = def?.id === "telegram";
   // A git host (GitLab, Bitbucket, a git server) connects with an access token, and may run at its own address.
   const gitHost = def?.id === "gitlab" || def?.id === "bitbucket" || def?.id === "git" ? def.id : null;
+  const keyGuide = keyGuideOf(def?.kind === "remote_mcp" ? def.id : null);
   const [address, setAddress] = useState("");
   const typedAddress = def?.address ? address.trim() : "";
   const keyLabel = telegram
@@ -814,7 +761,7 @@ function ConnectStep({
     });
     onDone();
     // Landed on another connection (a catalog connector's new sign-in is a new one): the screen behind follows it.
-    if (item && id !== item.id) router.replace(`/connectors/${id}`);
+    if (item && id !== item.id) router.replace(connectorsHref(`/${encodeURIComponent(id)}`) as never);
   };
   const oops = (text: string) => {
     errorHaptic();
@@ -862,7 +809,7 @@ function ConnectStep({
   const signIn = async () => {
     setError(null);
     setRefused(null);
-    if (askUrl && !isHttpsUrl(url)) return oops(t("mobile.connectors.addressInvalid"));
+    if (askUrl && !isServerUrl(url)) return oops(t("mobile.connectors.addressInvalid"));
     try {
       if (byAddress) {
         const res = await connect.mutateAsync({
@@ -898,7 +845,7 @@ function ConnectStep({
     if (canHeaders && connectsWithoutKey(headers, savedHeaders) && key.trim() === "") return signIn();
     setError(null);
     setRefused(null);
-    if (askUrl && !isHttpsUrl(url)) return oops(t("mobile.connectors.addressInvalid"));
+    if (askUrl && !isServerUrl(url)) return oops(t("mobile.connectors.addressInvalid"));
     if (def?.address && (typedAddress ? !isHttpsUrl(typedAddress) : def.address === "required")) {
       return oops(t("mobile.connectors.addressInvalid"));
     }
@@ -1043,6 +990,7 @@ function ConnectStep({
         />
       ) : (
         <>
+          {keyGuide ? <KeyGuide id={keyGuide} name={label} /> : null}
           {def?.address && gitHost ? (
             <Locked when={busy} style={styles.fieldBox}>
               <InfoHint
@@ -1138,7 +1086,7 @@ function ConnectStep({
           onPress={() => setMode(mode === "signIn" ? "key" : "signIn")}
         />
       ) : null}
-      {ownOffered && (!askUrl || isHttpsUrl(url)) ? (
+      {ownOffered && (!askUrl || isServerUrl(url)) ? (
         <Button
           variant="text"
           size="sm"
@@ -1164,6 +1112,29 @@ function ConnectStep({
       ) : null}
       {error ? <Problem key={error} text={error} /> : null}
     </>
+  );
+}
+
+/** How to make the key at the vendor, step by step, and a button to where the steps start. */
+function KeyGuide({ id, name }: { id: KeyGuideId; name: string }) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.guide}>
+      <Text variant="small" style={styles.bold}>
+        {t("connectFlow.keyGuide.title")}
+      </Text>
+      {(["1", "2", "3", "4"] as const).map((n) => (
+        <Text key={n} variant="small" tone="muted">
+          {`${n}. `}
+          <CodeWords text={t(`connectFlow.keyGuide.${id}.${n}`)} />
+        </Text>
+      ))}
+      <Button
+        variant="secondary"
+        label={t("connectFlow.keyGuide.open", { name })}
+        onPress={() => void WebBrowser.openBrowserAsync(KEY_GUIDES[id])}
+      />
+    </View>
   );
 }
 
@@ -1196,6 +1167,7 @@ const styles = StyleSheet.create({
   caps: { gap: 10 },
   cap: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   steps: { gap: 8 },
+  guide: { gap: 6 },
   progress: { flexDirection: "row", gap: 6 },
   dash: { flex: 1, height: 3, borderRadius: 999 },
   fieldBox: { gap: 6 },

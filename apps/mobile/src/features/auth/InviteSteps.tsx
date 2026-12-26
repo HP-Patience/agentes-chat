@@ -1,6 +1,6 @@
 import { ApiError, type AskToJoinResult, keys, useApi, useAuthConfig } from "@agenteschat/client";
 import { formatTimeLeft } from "@agenteschat/client/lib/actions";
-import { errorCode, invitedErrorText } from "@agenteschat/client/lib/errors";
+import { deviceFailure, errorCode, invitedErrorText, networkThrow } from "@agenteschat/client/lib/errors";
 import { INVITATION_MAIL_HEADER, INVITATION_TOKEN_HEADER } from "@agenteschat/client/lib/guards";
 import { humanCheckHeaders, withHumanCheck } from "@agenteschat/client/lib/human-check";
 import { CODE_LENGTH, JOIN_NAME_MAX, JOIN_NOTE_MAX, typedCode } from "@agenteschat/client/lib/join-requests";
@@ -14,6 +14,7 @@ import { AccessibilityInfo, Linking, type TextInput, View } from "react-native";
 import { useNow } from "@/features/shared/hooks";
 import { firstName } from "@/features/shared/logic";
 import { authClient } from "@/lib/auth";
+import { reportError } from "@/lib/error-reports";
 import { serverUrl } from "@/lib/server";
 import { writeValue } from "@/lib/storage";
 import { useSession } from "@/providers/session";
@@ -71,7 +72,8 @@ function useRun(setError: (error: string | null) => void) {
       await work();
     } catch (e) {
       if (e instanceof CheckCancelled) return;
-      const network = e instanceof TypeError && /network|fetch/i.test(e.message);
+      const network = networkThrow(e);
+      if (deviceFailure(e)) reportError(e, { where: "signIn" });
       setError(t(network ? "mobile.auth.errors.network" : "mobile.auth.errors.generic"));
     } finally {
       running.current = false;
@@ -612,7 +614,15 @@ export function InviteYou() {
  * Under the code: how long until another may go, then "Resend code" (unless `hidden`). Its own clock, so only this
  * line repaints each second while it counts down, never the step's field.
  */
-function ResendLine({ resendAt, hidden, onResend }: { resendAt: number; hidden: boolean; onResend: () => void }) {
+export function ResendLine({
+  resendAt,
+  hidden,
+  onResend,
+}: {
+  resendAt: number;
+  hidden: boolean;
+  onResend: () => void;
+}) {
   const { t } = useTranslation();
   const left = Math.max(0, resendAt - Date.now());
   // A repaint every second while it counts down; the time itself is read just above.

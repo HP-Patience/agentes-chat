@@ -240,7 +240,13 @@ describe("the computer dialog, Cloud: the workspace's own computer", () => {
     // The wait takes the screen's box with its line's room.
     expect(box().querySelector(".cmp-body > .cmp-prep + .cmp-steps-row")).toBeTruthy();
     // The computer is made, Ada is on it and its screen shows.
-    const m = t.machines.pair({ name: "Computador da Acme", kind: "managed", os: "other" });
+    const m = t.machines.pair({
+      name: "Computador da Acme",
+      kind: "managed",
+      os: "other",
+      online: true,
+      egress: { ip: "203.0.113.7", at: new Date().toISOString() },
+    });
     await t.api.sandbox.setTarget(ORG_ID, ADA_ID, m.id);
     t.fake.desktops.set(ADA_ID, RUNNING);
     await act(async () =>
@@ -254,8 +260,9 @@ describe("the computer dialog, Cloud: the workspace's own computer", () => {
     // The cover says it; the head says nothing over it.
     expect(sub()).toBe("");
     expect(box().textContent?.match(/Pronto/g)).toHaveLength(1);
-    // The Pronto leads to the screen: the screen's line keeps its room under it, so the screen opens where it was.
-    expect(box().querySelector(".cmp-body > .cmp-stage + .dsk-line")?.textContent).toBe("");
+    // The Pronto leads to the screen: the screen's line keeps its room under it, so the screen opens where it was, and
+    // already says what the screen's will (where its internet goes out), never an empty band.
+    expect(box().querySelector(".cmp-body > .cmp-stage + .dsk-line")?.textContent).toContain("203.0.113.7");
     await act(async () => new Promise((r) => setTimeout(r, 1600)));
     await settle(8);
     // Opening, then the screen: no step of the person's.
@@ -466,7 +473,7 @@ describe("the computer dialog, live", () => {
     const t = await dialog({ handoff: screenAsk() });
     const banner = box().querySelector(".cmp-banner") as HTMLElement;
     expect(banner.dataset.tone).toBe("warn");
-    expect(banner.textContent).toContain("A Ada precisa de você: “Entrar no banco com o token da empresa” · 4 min");
+    expect(banner.textContent).toContain("A Ada precisa de você: “Entrar no banco com o token da empresa”");
     // Who asks and what: the banner's alone, its line beside a button.
     expect(sub()).not.toMatch(/precisa de você|pediu/);
     expect(box().querySelector(":scope > .cmp-body > .cmp-banner > .ac-btn")?.textContent).toBe("Ajudar");
@@ -627,7 +634,7 @@ describe("switching between the page and the screen, and watching the page", () 
     expect(box().textContent).not.toContain("Abrindo o computador da Ada…");
   });
 
-  test("watching the page: a click or a key on it asks, the question stays until Cancelar, and nothing reaches the page", async () => {
+  test("watching the idle agent's page: a key asks, a click takes control with no question, and nothing reaches the page", async () => {
     const t = await dialog({ desktop: { available: false, reason: "no_desktop" }, browser: true });
     await act(async () => t.sockets.realtime.last().open());
     await act(async () => t.sockets.realtime.last().push(pageFrame));
@@ -635,15 +642,17 @@ describe("switching between the page and the screen, and watching the page", () 
     const stage = box().querySelector(".brw-ac__stage") as HTMLElement;
     const img = stage.querySelector(".brw-ac__page img") as HTMLElement;
     const prompt = () => box().querySelector(".dsk-ask") as HTMLElement | null;
-    await act(async () => fireEvent.pointerDown(img, { pointerType: "mouse", button: 0 }));
-    expect(prompt()?.textContent).toContain("Quer assumir o controle?");
-    await act(async () => fireEvent.pointerDown(img, { pointerType: "mouse", button: 0 }));
-    expect(prompt()).not.toBeNull();
-    await click(within(prompt() as HTMLElement).getByRole("button", { name: "Cancelar" }));
-    expect(prompt()).toBeNull();
+    // Take control waits on the picture, out of the head.
+    expect(stage.querySelector(".cmp-over button")?.textContent).toBe("Assumir o controle");
     stage.focus();
     await act(async () => void fireEvent.keyDown(stage, { key: "a" }));
-    expect(prompt()).not.toBeNull();
+    expect(prompt()?.textContent).toContain("Quer assumir o controle?");
+    await click(within(prompt() as HTMLElement).getByRole("button", { name: "Cancelar" }));
+    expect(prompt()).toBeNull();
+    await act(async () => fireEvent.pointerDown(img, { pointerType: "mouse", button: 0 }));
+    await settle(2);
+    expect(prompt()).toBeNull();
+    expect(calls(t, "browser.takeover")).toHaveLength(1);
     const sent = t.sockets.realtime.last().sent.filter((f) => (f as { type: string }).type === "browser.input");
     expect(sent).toEqual([]);
   });

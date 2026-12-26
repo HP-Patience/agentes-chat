@@ -3,16 +3,22 @@ import {
   clipText,
   DASHBOARDS_MAX,
   defaultSize,
+  fitHeight,
+  fitWidth,
   isWidgetFormat,
   isWidgetKind,
   isWidgetSchedule,
   isWidgetSize,
   sizeToLayout,
   validateWidgetSpec,
+  WIDGET_HEIGHTS,
   WIDGET_HISTORY_KEPT,
   WIDGET_SCHEDULED_MAX,
   WIDGET_STATUSES,
+  WIDGET_WIDTHS,
   WIDGETS_PER_DASHBOARD_MAX,
+  type WidgetHeight,
+  type WidgetWidth,
   widgetSpecOf,
 } from "@agenteschat/ui/widgets/spec";
 import { type Agent, getAgent } from "../agents";
@@ -250,7 +256,7 @@ async function boardFill(db: Executor, board: Pick<DashboardRow, "id" | "kind" |
   return { count: Number(row?.n ?? 0), next: Math.floor(top) + 1, first: Math.floor(low) - 1 };
 }
 
-/** A home board's tiles as stored, cleaned (unknown keys and repeats dropped). */
+/** A home board's tiles as stored, cleaned (unknown keys and repeats dropped, sizes snapped to the board's cells). */
 function tilesOf(raw: unknown): HomeTile[] {
   if (!Array.isArray(raw)) return [];
   const out: HomeTile[] = [];
@@ -259,14 +265,12 @@ function tilesOf(raw: unknown): HomeTile[] {
     out.push({
       key: t.key,
       position: typeof t.position === "number" && Number.isFinite(t.position) ? t.position : 0,
-      w: t.w === 2 ? 2 : 1,
-      h: t.h === 2 ? 2 : 1,
+      w: fitWidth(Number(t.w)),
+      h: fitHeight(Number(t.h)),
     });
   }
   return out;
 }
-
-const span = (n: number): 1 | 2 => (n >= 2 ? 2 : 1);
 
 // ── Views ────────────────────────────────────────────────────────────────────
 
@@ -278,6 +282,7 @@ function toWidgetView(
   lastCostNano: number | null,
   wait: WidgetWaitView | null,
   lastFailureCode: string | null = null,
+  step: WidgetStepView | null = null,
 ): WidgetView {
   const schedule: WidgetSchedule = isWidgetSchedule(row.schedule) ? row.schedule : "manual";
   const status: WidgetStatus = isStatus(row.status) ? row.status : "building";
@@ -291,7 +296,7 @@ function toWidgetView(
     kind: isWidgetKind(row.kind) ? row.kind : null,
     spec: row.spec ? widgetSpecOf(row.spec) : null,
     sources: row.sources,
-    layout: { position: row.position, w: span(row.w), h: span(row.h) },
+    layout: { position: row.position, w: fitWidth(row.w), h: fitHeight(row.h) },
     schedule,
     alert: { enabled: row.alertEnabled, condition: row.alertCondition },
     status,
@@ -316,6 +321,7 @@ function toWidgetView(
         : null,
     draft: row.draft,
     lastCostUsd: lastCostNano && lastCostNano > 0 ? lastCostNano / 1e9 : null,
+    step: status === "building" || status === "updating" ? step : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -389,6 +395,13 @@ export async function widgetViews(
     r.routineId && (r.status === "building" || r.status === "updating") ? [r.routineId] : [],
   );
   const waits = await widgetRunWaits(db, busy);
+  // The call each one being redone is in, as its card's foot says it (one query per such widget: a few at a time).
+  const steps = new Map<string, WidgetStepView | null>();
+  await Promise.all(
+    rows
+      .filter((r) => r.routineId && (r.status === "building" || r.status === "updating"))
+      .map(async (r) => steps.set(r.id, await widgetStep(db, r.orgId, r, viewer?.userId ?? null))),
+  );
   const who = viewer?.membership ? { userId: viewer.userId, membership: viewer.membership } : null;
   return Promise.all(
     rows.map(async (r) => {
@@ -413,6 +426,7 @@ export async function widgetViews(
         cost.get(r.id) ?? null,
         wait,
         lastFailure.get(r.id) ?? null,
+        steps.get(r.id) ?? null,
       );
     }),
   );
@@ -512,7 +526,7 @@ async function summarize(
       ownerUserId: b.ownerUserId,
       mine: !!viewer && b.ownerUserId === viewer.userId,
       widgetCount: list.length,
-      thumbs: list.slice(0, 6).map((w) => ({ agentId: w.agentId, w: span(w.w) })),
+      thumbs: list.slice(0, 6).map((w) => ({ agentId: w.agentId, w: fitWidth(w.w) })),
       viewerCount,
       canEdit: rights.edit,
       canManage: rights.manage,
@@ -845,9 +859,16 @@ export async function deleteDashboard(
   await publishDashboardChanged(deps.pubsub, board, { deleted: true });
 }
 
-function layoutSpan(v: unknown): 1 | 2 {
-  if (v !== 1 && v !== 2) throw new ValidationError("A widget is 1 or 2 cells wide and tall");
-  return v;
+/** A width in the board's cells, as Organize sends it: 2, 4 or 8 (ADR 0135 §23). */
+function layoutWidth(v: unknown): WidgetWidth {
+  if (!(WIDGET_WIDTHS as readonly unknown[]).includes(v)) throw new ValidationError("A widget is 2, 4 or 8 cells wide");
+  return v as WidgetWidth;
+}
+
+/** A height in the board's rows: 2, 3 or 4. */
+function layoutHeight(v: unknown): WidgetHeight {
+  if (!(WIDGET_HEIGHTS as readonly unknown[]).includes(v)) throw new ValidationError("A widget is 2, 3 or 4 rows tall");
+  return v as WidgetHeight;
 }
 
 function layoutPosition(v: unknown): number {
@@ -870,15 +891,15 @@ export async function saveDashboardLayout(
   const items = input.widgets.map((w) => ({
     id: w.id,
     position: layoutPosition(w.position),
-    w: layoutSpan(w.w),
-    h: layoutSpan(w.h),
+    w: layoutWidth(w.w),
+    h: layoutHeight(w.h),
   }));
   if (new Set(items.map((i) => i.id)).size !== items.length) throw new ValidationError("A widget appears twice");
   let tiles: HomeTile[] | undefined;
   if (input.tiles !== undefined) {
     tiles = input.tiles.map((t) => {
       if (t.key !== "waiting" && t.key !== "working") throw new ValidationError("Unknown tile");
-      return { key: t.key, position: layoutPosition(t.position), w: layoutSpan(t.w), h: layoutSpan(t.h) };
+      return { key: t.key, position: layoutPosition(t.position), w: layoutWidth(t.w), h: layoutHeight(t.h) };
     });
     if (new Set(tiles.map((t) => t.key)).size !== tiles.length) throw new ValidationError("A tile appears twice");
   }
@@ -1390,17 +1411,15 @@ export async function getWidget(
   widgetId: string,
 ): Promise<WidgetDetailView> {
   const { widget, board, viewer } = await requireWidget(deps.db, actorId, orgId, widgetId, "see");
-  const [view, history, step] = await Promise.all([
+  const [view, history] = await Promise.all([
     widgetView(deps.db, widget, viewer),
     widgetHistory(deps.db, orgId, widget.id),
-    widget.status === "building" || widget.status === "updating" ? widgetStep(deps.db, orgId, widget, actorId) : null,
   ]);
   return {
     ...view,
     dashboard: { id: board.id, kind: board.kind === "home" ? "home" : "board", title: board.title },
     canEdit: dashboardRights(board, viewer).edit,
     history,
-    step,
   };
 }
 
@@ -1413,7 +1432,7 @@ async function widgetStep(
   db: Executor,
   orgId: string,
   widget: WidgetRow,
-  viewerId: string,
+  viewerId: string | null,
 ): Promise<WidgetStepView | null> {
   if (!widget.routineId) return null;
   const [step] = await db

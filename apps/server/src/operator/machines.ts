@@ -86,11 +86,9 @@ const ProvisioningInput = z.object({
       "With `preparing`: what the computer is doing within `step` (ordering, wiping, starting, booting, updating, restarting, network, firewall, apps, connecting); ignored otherwise. Any word is kept: the apps say one they have no words for as its step.",
   }),
   reason: z
-    .enum([...PROVISIONING_REASONS, "approval"])
+    .enum(PROVISIONING_REASONS)
     .optional()
-    .openapi({
-      description: "With `waiting`: capacity; ignored otherwise. `approval`, from an older client, reads as capacity.",
-    }),
+    .openapi({ description: "With `waiting`: capacity; ignored otherwise." }),
   expectedReadyAt: z.iso
     .datetime({ offset: true })
     .refine((at) => Date.parse(at) <= Date.now() + MAX_AHEAD_MS, "At most 7 days ahead")
@@ -98,15 +96,6 @@ const ProvisioningInput = z.object({
     .openapi({
       description:
         "With `preparing`: when the computer should be ready, at most 7 days ahead; ignored otherwise. A wait counts down to the earliest time it was told: a later one, or a report without one, leaves it as it is, so people see the wait run over.",
-    }),
-  etaSeconds: z
-    .number()
-    .int()
-    .min(0)
-    .max(MAX_AHEAD_MS / 1000)
-    .optional()
-    .openapi({
-      description: "From an older client, in place of `expectedReadyAt`: read as that many seconds from now.",
     }),
   specs: Specs.optional().openapi({ description: "Kept from before when absent." }),
 });
@@ -169,6 +158,14 @@ const Machine = z
     deletedAt: z.string().nullable().openapi({
       description: "When it was removed. Always null in a workspace's list, which leaves removed computers out.",
     }),
+    egressStalledAt: z.string().nullable().openapi({
+      description:
+        "A person's computer that lends its internet (ADR 0237): since when it is online but its lent connections fail, so the workspace's agents go their usual way, or have none where it is lent \"only\". Cleared by the next connection it carries. Null for every other computer.",
+    }),
+    lentCutOffSince: z.string().nullable().openapi({
+      description:
+        "The workspace's computer: since when its agents have no internet because they use only a person's computer's (\"Use only this computer's internet\") and none such carries it, offline or passing nothing on. Null: they have internet, and for every other computer.",
+    }),
   })
   .openapi("OperatorMachine");
 
@@ -188,6 +185,8 @@ const machineJson = (m: NonNullable<Awaited<ReturnType<typeof operatorMachine>>>
   workedAt: iso(m.workedAt),
   routineDueAt: iso(m.routineDueAt),
   deletedAt: iso(m.deletedAt),
+  egressStalledAt: iso(m.egressStalledAt),
+  lentCutOffSince: iso(m.lentCutOffSince),
   accounts: m.accounts.map((a) => ({
     ...a,
     lastSuccessAt: iso(a.lastSuccessAt),

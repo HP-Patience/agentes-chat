@@ -373,6 +373,21 @@ export const en = {
       ],
     },
   },
+  /** A sign-in for an account with no password (`sign_in_code`): the code to type on the sign-in page. */
+  signInCode: {
+    subject: (code: string) => `${code} is your code to sign in to agentes.chat`,
+    preheader: "Type it on the sign-in page. It works for 10 minutes.",
+    headline: "Your sign-in code",
+    body: (email: string): Text => ["Type this code on the sign-in page to sign in to the account ", { b: email }, "."],
+    support: (address: string): Text => [
+      "It works for 10 minutes. If it wasn't you, don't share it and write to ",
+      { mail: address },
+      ".",
+    ],
+    noSupport:
+      "It works for 10 minutes. If it wasn't you, don't share it and tell the people who run this server." as Text,
+    why: "You got this email because someone asked to sign in to your agentes.chat account with a code.",
+  },
   emailChange: {
     code: {
       subject: (code: string) => `${code} is your code to change your email`,
@@ -694,6 +709,21 @@ export const en = {
     },
   },
   /** An outside chat surface linked to the account (ADR 0187), or unlinked by it. */
+  githubLinked: {
+    subject: "A GitHub account was linked to your agentes.chat account",
+    preheader: "If it wasn't you, you can unlink it for 7 days.",
+    headline: "A GitHub account was linked",
+    body: (login: string, day: string, time: string): Text => [
+      "The GitHub account ",
+      { b: login },
+      ` was linked to your account on ${day} at ${time}. Its comments on GitHub now wake agents as you.`,
+    ],
+    notYou:
+      "Wasn't you? Press the button within 7 days. The GitHub account is unlinked and every session of your account is signed out." as Text,
+    button: "This wasn't me",
+    small: "If it was you, there's nothing to do.",
+    why: "You got this email because a GitHub account was linked to your agentes.chat account.",
+  },
   surface: {
     linked: {
       subject: (surface: string) => `${surface} was linked to your agentes.chat account`,
@@ -725,28 +755,84 @@ export const en = {
       /** The picture's alt text: the assistant beside the phone, switched off. */
       picture: "Your assistant, no longer on your phone",
     },
-    /** Chooses the PIN that confirms acts from the surface (ADR 0226): `url`, the page that does it once. */
-    pinReset: {
-      subject: (surface: string) => `Choose your ${surface} PIN`,
-      preheader: "Choose the PIN that approves actions from your chat app.",
-      headline: (surface: string) => `Choose your ${surface} PIN`,
-      body: (surface: string) =>
-        `Someone asked for a link to choose the PIN you use to approve actions from ${surface}. If it was you, choose it on the page this button opens.`,
-      button: "Choose my PIN",
-      small: "The link works once, for one hour. If it wasn't you, ignore this email. Nothing changes.",
+    /** A sender on the surface asked to link the account (`requestLink`): `url`, the app's settings on the confirm step. */
+    request: {
+      subject: (surface: string) => `Someone asked to link ${surface} to your agentes.chat account`,
+      preheader: "Confirm it in the app only if you asked for it just now.",
+      headline: (surface: string) => `Link ${surface} to your account?`,
+      body: (surface: string, display: string): Text => [
+        { b: display },
+        ` on ${surface} asked to talk to your assistant as you.`,
+      ],
+      /** The one line that says to stop before linking someone else's sender. */
+      onlyYou: (surface: string) =>
+        `Confirm only if this is you and you are on ${surface} right now. The chat there shows two digits. Type them in the app to link it.`,
+      button: "Open the app to confirm",
+      small: "The request works for 10 minutes, with one try. If it wasn't you, ignore this email. Nothing is linked.",
+      why: (surface: string) =>
+        `You got this email because someone on ${surface} asked to link your agentes.chat account.`,
+    },
+    /**
+     * The account's sender was linked to another account too (`confirmLink`). It never says which account. `url`: the
+     * undo page that ends this account's own link.
+     */
+    shared: {
+      subject: (surface: string) => `Another account was linked to your ${surface}`,
+      preheader: "Your own link works as before. If that wasn't you, unlink yours.",
+      headline: (surface: string) => `Another account on your ${surface}`,
+      body: (surface: string, display: string): Text => [
+        { b: display },
+        ` on ${surface} talks to your assistant, and was just linked to another agentes.chat account too. Whoever writes from there chooses which account they talk to.`,
+      ],
+      notYou: "Wasn't you? Unlink yours. Messages from there stop reaching your account at once.",
+      button: "Unlink mine",
+      small: "If it was you, there's nothing to do. Your link works as before.",
       why: (surface: string) => `You got this email because ${surface} is linked to your agentes.chat account.`,
     },
-    /** Three wrong PINs locked approving from the surface (ADR 0226); `lockedFor`: 15 minutes, an hour, a day. */
-    pinLocked: {
-      subject: (surface: string) => `Your ${surface} PIN is locked`,
-      preheader: "Three wrong PINs in a row. Approving from your chat app is paused for now.",
-      headline: (surface: string) => `Your ${surface} PIN is locked`,
-      body: (surface: string, time: string) =>
-        `Someone typed a wrong PIN three times in a row to approve an action from ${surface}. Approving from ${surface} is paused for ${time}.`,
-      lockedFor: ["15 minutes", "1 hour", "24 hours"] as [string, string, string],
-      small: (surface: string) =>
-        `If it was you, try again later. If it wasn't, unlink ${surface} in your notification settings, so nobody can approve from it.`,
-      button: "Open notification settings",
+    /**
+     * The code that proves a new address typed on the surface (`confirmSignUp`), under the headline and the subject of
+     * `joinCode`.
+     */
+    code: {
+      preheader: "Type it in the chat to create your account. It works for 10 minutes.",
+      body: (surface: string, display: string): Text => [
+        { b: display },
+        ` on ${surface} asked to create an agentes.chat account with this address. If that's you, type this code in the chat there.`,
+      ],
+      onlyYou: "Not you? Give this code to nobody. Whoever types it gets an account with your address.",
+      small: "It works for 10 minutes. If it wasn't you, ignore this email. No account is created.",
+      why: (surface: string) =>
+        `You got this email because someone on ${surface} typed this address to create an agentes.chat account.`,
+    },
+    /** The same code to an account with no workspace yet: typing it makes the person's workspace and links it. */
+    codeAccount: {
+      preheader: "Type it in the chat to link your account. It works for 10 minutes.",
+      body: (surface: string, display: string): Text => [
+        { b: display },
+        ` on ${surface} asked to talk to your assistant as you. If that's you, type this code in the chat there. Your own workspace is made and the chat is linked to it.`,
+      ],
+      onlyYou: "Not you? Give this code to nobody. Whoever types it talks to your assistant as you.",
+      small: "It works for 10 minutes. If it wasn't you, ignore this email. Nothing is linked.",
+      why: (surface: string) =>
+        `You got this email because someone on ${surface} asked to link your agentes.chat account.`,
+    },
+    /** A sender asked to link an account whose workspaces' assistants may not talk to it (`requestLink`). */
+    unavailable: {
+      subject: (surface: string) => `Your assistant can't talk to you on ${surface} yet`,
+      preheader: "Nothing was linked. An admin of your workspace can change it.",
+      headline: (surface: string) => `${surface} wasn't linked`,
+      body: (surface: string, display: string): Text => [
+        { b: display },
+        ` on ${surface} asked to talk to your assistant as you. In your workspaces, the assistant isn't open to you, so nothing was linked.`,
+      ],
+      askAdmin:
+        "To use it, ask an admin of your workspace to let the assistant talk to you. Then ask again from the chat.",
+      button: "Open agentes.chat",
+      small: "If it wasn't you, ignore this email.",
+      why: (surface: string) =>
+        `You got this email because someone on ${surface} asked to link your agentes.chat account.`,
+      /** The picture's alt text: the assistant beside the phone, switched off. */
+      picture: "Your assistant, not on your phone yet",
     },
   },
   /** The answer of whoever runs the server to a member's request for help (ADR 0056). */

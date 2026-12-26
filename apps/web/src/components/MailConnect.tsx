@@ -41,6 +41,7 @@ import {
   Dialog,
   DialogBody,
   DialogFooter,
+  Disclosure,
   Field,
   HintLine,
   Icon,
@@ -66,7 +67,7 @@ import { LoadingList, useStepText } from "@/components/Loading";
 import { MailRulesPanel } from "@/components/MailRules";
 import { ForWhom } from "@/components/OwnerScope";
 import { useOrg } from "@/components/org-context";
-import { reviewNote, ToolLevelsView, ToolReview, type ToolReviewState } from "@/components/ToolReview";
+import { ToolLevelsView, ToolReview, type ToolReviewState } from "@/components/ToolReview";
 import { useDirectory } from "@/hooks/useDirectory";
 import { useEdited } from "@/hooks/useEdited";
 import { takesConnectorReturn } from "@/lib/desktop";
@@ -149,7 +150,6 @@ export function MailConnectFlow({
       onOpenChange={(o) => !o && onClose()}
       title={<FlowTitle tile={<MailIcon choice={choice} size="lg" />}>{title}</FlowTitle>}
       closeLabel={t("common.close")}
-      width={620}
       className="cflow"
     >
       <ol className="cflow__steps" aria-label={t("connectFlow.steps")}>
@@ -427,12 +427,12 @@ export function ImapStep({
             <span>{t("mail.dedicated")}</span>
           </p>
           {choice === "other" && (
-            <details
+            <Disclosure
+              summary={t("mail.advanced")}
               className="cflow__more"
               open={advanced || custom}
-              onToggle={(e) => setAdvanced((e.currentTarget as HTMLDetailsElement).open)}
+              onOpenChange={setAdvanced}
             >
-              <summary>{t("mail.advanced")}</summary>
               <div className="cflow__key">
                 <Field
                   label={t("mail.username")}
@@ -463,7 +463,7 @@ export function ImapStep({
                   </>
                 )}
               </div>
-            </details>
+            </Disclosure>
           )}
           <MailForWhom />
           {error && (
@@ -611,7 +611,6 @@ export function MailAddressesDialog({ account, onClose }: { account: MailAccount
         <InfoHint name={t("common.about", { label: t("mail.addresses.button") })}>{t("mail.addresses.lead")}</InfoHint>
       }
       closeLabel={t("common.close")}
-      width={520}
     >
       {account && <AddressesDialogBody key={account.id} account={account} onClose={onClose} />}
     </Dialog>
@@ -679,7 +678,6 @@ function ActionsStep({ account, onNext, onClose }: { account: MailAccount; onNex
   const { t } = useTranslation();
   const { org, me } = useOrg();
   const mine = account.ownerUserId === me.user.id;
-  const toast = useToast();
   const { update } = useMailAction(org.id);
   const tools = mailReviewTools(t, account);
   const [state, setState] = useState<ToolReviewState>({ levels: {}, decided: new Set() });
@@ -701,13 +699,7 @@ function ActionsStep({ account, onNext, onClose }: { account: MailAccount; onNex
             </HintLine>
           </p>
           {mine ? (
-            <ToolReview
-              name={account.address}
-              tools={tools}
-              state={state}
-              onChange={setState}
-              onMoved={(m) => toast.show(m)}
-            />
+            <ToolReview name={account.address} tools={tools} state={state} onChange={setState} />
           ) : (
             <>
               <OwnerOnlyNote account={account} />
@@ -717,7 +709,7 @@ function ActionsStep({ account, onNext, onClose }: { account: MailAccount; onNex
           {update.isError && <Alert>{knownErrorText(t, update.error) ?? t("mail.actionsError")}</Alert>}
         </DialogBody>
       </Locked>
-      <DialogFooter bar note={mine ? reviewNote(t, tools, state) : undefined}>
+      <DialogFooter bar note={mine ? t("toolReview.later") : undefined}>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
         <Button variant="primary" disabled={update.isPending} loading={update.isPending} onClick={mine ? next : onNext}>
           {t("connectFlow.next")}
@@ -914,14 +906,17 @@ function RulesStep({
       <Locked when={save.isPending}>
         <DialogBody className="cflow__body">
           <p className="muted cflow__text">{t("mail.rulesLead", { name: account.address })}</p>
+          {/* Which agent's rules show: a switch, not a form's choice, so a wrapper keeps the body from filling it. */}
           {agents.length > 1 && (
-            <Segmented
-              size="sm"
-              label={t("mail.rulesAgent")}
-              value={agentId}
-              onValueChange={setAgentId}
-              options={agents.map((a) => ({ value: a.id, label: a.name }))}
-            />
+            <div>
+              <Segmented
+                size="sm"
+                label={t("mail.rulesAgent")}
+                value={agentId}
+                onValueChange={setAgentId}
+                options={agents.map((a) => ({ value: a.id, label: a.name }))}
+              />
+            </div>
           )}
           {agent && (
             <AgentRules
@@ -1096,7 +1091,7 @@ export function MailReconnectDialog({ account, onClose }: { account: MailAccount
       title={t("mail.reconnectTitle", { address: account?.address ?? "" })}
       description={t("mail.reconnectText")}
       closeLabel={t("common.close")}
-      width={480}
+      size="sm"
     >
       <form
         style={{ display: "contents" }}
@@ -1157,7 +1152,7 @@ export function MailDisconnectDialog({ account, onClose }: { account: MailAccoun
       title={t(theirs ? "connectors.personal.removeTitle" : "connectors.disconnectTitle", { name })}
       description={using > 0 ? t("connectors.disconnectText", { count: using }) : t("connectors.disconnectTextNone")}
       closeLabel={t("common.close")}
-      width={440}
+      size="sm"
     >
       <DialogFooter>
         <Button onClick={onClose}>{t("common.cancel")}</Button>

@@ -187,12 +187,30 @@ export const proposalTargetEnum = pgEnum("proposal_target", [
 /** `undone`: applied, then put back by a person (ADR 0219). */
 export const proposalStatusEnum = pgEnum("proposal_status", ["pending", "accepted", "rejected", "stale", "undone"]);
 
-/** An app turned on or off for an agent: `request_permission`'s unit (a built-in scope or `connector:<connectionId>`). */
+/**
+ * An app turned on or off for an agent: `request_permission`'s unit (a built-in scope or `connector:<connectionId>`),
+ * or a built-in area at a level (`area:<area>`, its scopes in `scopes`).
+ */
 export interface ProposedAccessLine {
   id: string;
   /** Its name when proposed (the connection's label, the scope's English label). */
   label: string;
   on: boolean;
+  /** A connection turned on at a level: "read" grants `scopes`, "write" the whole connection. None: as "write". */
+  level?: "read" | "write";
+  /** With level "read": the connection's read scopes when proposed. */
+  scopes?: string[];
+  /**
+   * A connection's grants before the change (denials aside; with `tools`, denials too), or a built-in area's (`area:`
+   * lines), so Undo puts back exactly those.
+   */
+  before?: string[];
+  /** A connection's tools turned on or off one by one (the Access tab's "Personalizado"), after its level. */
+  tools?: { name: string; on: boolean }[];
+  /** With `tools` and no level: the connection keeps its level, only those tools change. */
+  keepLevel?: boolean;
+  /** `scopes` become every grant on the connection, denials included (the Undo of a line with `tools`). */
+  exact?: boolean;
 }
 
 /**
@@ -218,6 +236,11 @@ export interface ProposedSettingLine {
     | "look"
     | "group"
     | "reports_to"
+    | "handle"
+    | "owner_role"
+    | "editors"
+    | "media_replies"
+    | "learns_skills"
     | "archive"
     | "delete";
   from: unknown;
@@ -271,8 +294,18 @@ export const contextProposals = pgTable(
     decidedByUserId: text().references(() => users.id, { onDelete: "set null" }),
     /** The agent that decided it after its review (ADR 0219); null when a person did. */
     decidedByAgentId: uuid().references(() => agents.id, { onDelete: "set null" }),
-    /** The review's one line on why it was applied or left out (English, for the agent and the apps). */
+    /**
+     * The review's one line on why it was applied or left out, for the people who look after the agent and for the
+     * agent: in `review_locale`, or, on a row from before it had one, in English or in the language of the text it
+     * changed.
+     */
     review: text(),
+    /**
+     * The app language `review` was written in for people (a code of `@agenteschat/i18n/locale`): the person who asked
+     * for the change, else who looks after the agent, else the workspace's first owner (ADR 0219). Null on a row the
+     * review never wrote for people: the apps show none of its line there but on a text change, whose language it took.
+     */
+    reviewLocale: text(),
     decidedAt: timestamp({ withTimezone: true }),
     undoneByUserId: text().references(() => users.id, { onDelete: "set null" }),
     undoneAt: timestamp({ withTimezone: true }),
@@ -316,6 +349,32 @@ export const outcomes = pgTable(
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index().on(t.orgId, t.agentId, t.createdAt), index().on(t.orgId, t.subject)],
+);
+
+/**
+ * One agent's week as the weekly quality pass measured it, with no model call (`packages/engine/src/agent-quality.ts`):
+ * its numbers, and the one measure far off its own usual of the four weeks before (`flag`), which its owner's next card
+ * from the right hand shows once.
+ */
+export const agentQualityWeeks = pgTable(
+  "agent_quality_weeks",
+  {
+    id: uuid()
+      .primaryKey()
+      .$defaultFn(() => Bun.randomUUIDv7()),
+    orgId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    agentId: uuid()
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    /** The UTC Monday the measured week ended on: one row per agent and week. */
+    week: date({ mode: "string" }).notNull(),
+    numbers: jsonb().$type<Record<string, number | null>>().notNull(),
+    flag: jsonb().$type<Record<string, unknown>>(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique().on(t.agentId, t.week), index().on(t.orgId, t.createdAt)],
 );
 
 /** Reactions on messages (thumbs up/down on agent replies feed agent lessons and relevance). */
@@ -366,4 +425,37 @@ export const threadReflections = pgTable(
     lastAt: timestamp({ withTimezone: true }),
   },
   (t) => [index().on(t.orgId)],
+);
+
+/**
+ * An agent's notebook (ADR 0167, addendum of 2026-12-02): one Markdown page every run of the agent reads, and one per
+ * person for what it notes in that person's own DM with it. Each save is a row; the newest is the page. Never indexed:
+ * search, Drive and the wiki don't read it.
+ */
+export const agentNotebookVersions = pgTable(
+  "agent_notebook_versions",
+  {
+    id: uuid()
+      .primaryKey()
+      .$defaultFn(() => Bun.randomUUIDv7()),
+    orgId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    agentId: uuid().notNull(),
+    /** Whose own page it is (their DM with the agent); null: the agent's shared page. */
+    userId: text().references(() => users.id, { onDelete: "cascade" }),
+    content: text().notNull(),
+    /** The run and the message it answered, when the agent wrote it; a person's edit in the app has neither. */
+    runId: uuid(),
+    triggerMessageId: uuid(),
+    /** The person who wrote it in the app. */
+    editedByUserId: text(),
+    /** Written by a run that read outside content, or carried over from a version that was: read as data. */
+    fromOutside: boolean().notNull().default(false),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({ columns: [t.orgId, t.agentId], foreignColumns: [agents.orgId, agents.id] }).onDelete("cascade"),
+    index().on(t.orgId, t.agentId, t.userId, t.createdAt),
+  ],
 );

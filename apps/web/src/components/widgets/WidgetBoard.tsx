@@ -7,7 +7,6 @@ import {
   useBuildOnceAi,
   useRefreshWidget,
   useSaveLayout,
-  widgetCardStatus,
 } from "@agenteschat/client";
 import { errorText } from "@agenteschat/client/lib/errors";
 import {
@@ -19,19 +18,19 @@ import {
   Dialog,
   DialogBody,
   Icon,
-  Menu,
   MenuItem,
   MenuSeparator,
+  MoreMenu,
   useCardCut,
   WidgetCard,
 } from "@agenteschat/ui";
-import { layoutToSize, nextSize, sizeToLayout } from "@agenteschat/ui/widgets/spec";
+import { layoutToSize, sizeText, sizeToLayout, WIDGET_SIZES, type WidgetSize } from "@agenteschat/ui/widgets/spec";
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNow } from "@/hooks/useNow";
 import { type GridMove, useGridDrag } from "@/lib/grid-drag";
 import { useToast } from "@/lib/toast";
-import { useWidgetAgent, WidgetFace, WidgetFoot, widgetBodyText, widgetTitle } from "./parts";
+import { useWidgetCardParts, widgetTitle } from "./parts";
 import { RemoveWidgetDialog } from "./RemoveWidgetDialog";
 import "./widgets.css";
 
@@ -69,12 +68,13 @@ export interface WidgetBoardProps {
 }
 
 /**
- * A board's grid (ADR 0135): 4 columns, each widget S (1×1), M (2×1) or L (2×2), a home board's fixed tiles among
- * them; a widget is added from the header's "+", not from a tile on the board. Each card has Update now and its
- * menu (Open, Update now, Ask for a change, Change when it updates, Remove), a failure's Resolve, and in Organize:
- * drag with a mouse or a finger (`useGridDrag`: the card lifts, the others slide out of its way, a pixel well marks
- * where it lands), the grip's keys, the size button, remove. Every change is saved at once (`useSaveLayout`,
- * optimistic) and the cells slide to their new places; a remove asks first (`RemoveWidgetDialog`).
+ * A board's grid (ADR 0135 §23): fixed cells, 8 columns and rows 120 high, each widget `w` × `h` of them (2×2 up to
+ * 8×4) and a home board's fixed tiles among them. A card is as big as its cells, never as what it holds, so cards side
+ * by side line up whatever they say; a widget is added from the header's "+", not from a tile on the board. Each card
+ * has Update now and its menu (Open, Update now, Ask for a change, Change when it updates, Remove), a failure's
+ * Resolve, and in Organize: drag with a mouse or a finger (`useGridDrag`: the card lifts, the others slide out of its
+ * way, a pixel well marks where it lands), the grip's keys, the size menu, remove. Every change is saved at once
+ * (`useSaveLayout`, optimistic) and the cells slide to their new places; a remove asks first (`RemoveWidgetDialog`).
  */
 export function WidgetBoard({
   orgId,
@@ -209,9 +209,9 @@ export function WidgetBoard({
               now={now}
               onOpen={() => onOpen(item.id)}
               onChangeSchedule={() => (onChangeSchedule ?? onOpen)(item.id)}
-              onSize={() => {
+              onSize={(size) => {
                 grid.animateNext();
-                commit(resizeItem(shown, item.id, sizeToLayout(nextSize(layoutToSize({ w: item.w, h: item.h })))));
+                commit(resizeItem(shown, item.id, sizeToLayout(size)));
               }}
               onRemove={() => setRemoving(item.widget)}
             />,
@@ -254,19 +254,22 @@ function BoardWidget({
   now: number;
   onOpen: () => void;
   onChangeSchedule: () => void;
-  onSize: () => void;
+  onSize: (size: WidgetSize) => void;
   onRemove: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const toast = useToast();
-  const { name, color } = useWidgetAgent(widget.agentId);
   const refresh = useRefreshWidget(orgId);
   useBuildOnceAi(orgId, widget, editable);
-  // A refresh that waits stands still: Update now on it goes on now, or says why it can't.
-  const status = widgetCardStatus(widget, now);
-  const busy = status === "building" || status === "updating" || refresh.isPending;
   const update = () =>
     refresh.mutate(widget.id, { onError: (e) => toast.show(errorText(t, e, i18n.language), "error") });
+  // A refresh that waits stands still: Update now on it goes on now, or says why it can't.
+  const { name, color, status, ...parts } = useWidgetCardParts(widget, {
+    now,
+    resolving: refresh.isPending,
+    onResolve: editable ? update : undefined,
+  });
+  const busy = status === "building" || status === "updating" || refresh.isPending;
   const size = layoutToSize(widget.layout);
   const board = useBoardLabels();
   const removeLabel = t(boardKind === "home" ? "widgets.menu.removeHome" : "widgets.menu.removeBoard");
@@ -280,20 +283,9 @@ function BoardWidget({
       color={color}
       size={{ w: widget.layout.w, h: widget.layout.h }}
       locale={i18n.language}
-      buildingText={status === widget.status ? widgetBodyText(t, widget, name) : undefined}
-      face={<WidgetFace agentId={widget.agentId} name={name} />}
+      {...parts}
       onOpen={onOpen}
       board={board}
-      footer={
-        <WidgetFoot
-          widget={widget}
-          name={name}
-          color={color}
-          now={now}
-          resolving={refresh.isPending}
-          onResolve={editable ? update : undefined}
-        />
-      }
       actions={
         <>
           {editable && (
@@ -308,20 +300,7 @@ function BoardWidget({
               onClick={update}
             />
           )}
-          <Menu
-            align="end"
-            label={t("widgets.menu.label")}
-            trigger={
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                icon="more"
-                aria-label={t("widgets.menu.label")}
-                title={t("widgets.menu.label")}
-              />
-            }
-          >
+          <MoreMenu label={t("widgets.menu.label")}>
             <MenuItem icon="expand" onSelect={onOpen}>
               {t("widgets.menu.open")}
             </MenuItem>
@@ -346,17 +325,21 @@ function BoardWidget({
                 {removeLabel}
               </MenuItem>
             )}
-          </Menu>
+          </MoreMenu>
         </>
       }
       organize={
         organizing
           ? {
               sizeLabel: t("widgets.organize.size"),
-              sizeText: t(`widgets.sizes.${size}`),
+              size,
+              sizeText: sizeText(size),
+              sizes: SIZE_CHOICES,
               removeLabel,
               dragLabel: t("widgets.organize.drag"),
-              onSize,
+              onSize: (next) => {
+                if (next !== size) onSize(next as WidgetSize);
+              },
               onRemove,
               grip,
             }
@@ -365,6 +348,9 @@ function BoardWidget({
     />
   );
 }
+
+/** Organize's size menu: every size a widget takes (ADR 0135 §23), as it reads and as it sits on the board. */
+const SIZE_CHOICES = WIDGET_SIZES.map((value) => ({ value, label: sizeText(value), ...sizeToLayout(value) }));
 
 /** "See more" on a board's cards, and what a cut hides for screen readers. */
 function useBoardLabels() {

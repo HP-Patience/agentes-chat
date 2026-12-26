@@ -48,6 +48,7 @@ export const CONNECTOR_BRANDS: Record<string, { file: string; color: string | nu
   git: { file: "git", color: "#F05032" },
   neon: { file: "neon", color: "#00E599" },
   prisma: { file: "prisma", color: null },
+  planetscale: { file: "planetscale", color: null },
   netlify: { file: "netlify", color: "#00C7B7" },
   vercel: { file: "vercel", color: null },
   railway: { file: "railway", color: null },
@@ -152,6 +153,17 @@ export const offersCatalog = (id: string, oauthApps: Record<string, unknown> = {
   !MCP_PRESETS.some((p) => p.id === id) || Boolean(CONNECTOR_CATALOG[id]?.oauth && oauthApps[id]);
 
 /**
+ * Whether connecting `id` here is a sign-in (as `startOAuth` and `connectCustomServer` start one): our catalog connector
+ * with this server's OAuth app or the server's own MCP OAuth, or a one-click preset standing in for it. False for one
+ * that takes only a key.
+ */
+export function signsInByOAuth(id: string, oauthApps: Record<string, unknown> = {}): boolean {
+  const def = CONNECTOR_CATALOG[id];
+  if (!def || !offersCatalog(id, oauthApps)) return MCP_PRESETS.some((p) => p.id === id);
+  return Boolean(def.oauth && oauthApps[id]) || (def.auth.includes("oauth") && !def.oauth);
+}
+
+/**
  * What this server's connectors store can connect: its OAuth apps (`connectorOAuthApps`), its mail paths and
  * Composio (null without `COMPOSIO_API_KEY`).
  */
@@ -165,11 +177,15 @@ export interface ServerCatalog {
 
 /**
  * The one way a preset connects here (ADR 0107 §1): the vendor's server when it connects today, else Composio when this
- * server is set up for it, else "Em breve" for a vendor that hasn't approved agentes.chat, else unavailable.
+ * server is set up for it, else "Em breve" for a vendor that hasn't approved agentes.chat, else unavailable. A server
+ * that takes only the workspace's own app (`ownAppOnly`) comes after Composio.
  */
 function presetWay(p: McpPreset, composio: ComposioConnectors | null | undefined) {
   const viaComposio = p.composio ? composioToolkitUrl(p.composio.toolkit) : null;
-  if (!p.soon && p.serverUrl !== viaComposio) return { serverUrl: p.serverUrl, available: true, soon: false };
+  const composioFirst = Boolean(p.ownAppOnly && viaComposio && composio);
+  if (!p.soon && p.serverUrl !== viaComposio && !composioFirst) {
+    return { serverUrl: p.serverUrl, available: true, soon: false };
+  }
   if (viaComposio && composio) {
     return { serverUrl: viaComposio, available: true, soon: false, via: "composio" as const };
   }

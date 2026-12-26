@@ -113,6 +113,17 @@ export function driveFilters(q: string, type: DriveType): ArtifactFilters {
 }
 
 /**
+ * What a Drive screen lists (`useArtifacts`, whose key they are): the words and the chip (`driveFilters`), which look
+ * through the whole Drive, or with neither, the folder it shows (`folderId`, null: the top level).
+ */
+export function driveListFilters(q: string, type: DriveType, folderId: string | null): ArtifactFilters {
+  return { ...driveFilters(q, type), ...(q === "" && type === "all" ? { folderId } : {}) };
+}
+
+/** The Drive's top level as its first screen lists it, nothing searched, every type (`driveListFilters`). */
+export const DRIVE_TOP = driveListFilters("", "all", null);
+
+/**
  * Whether the Drive asks for the server's next page by itself: fewer files of the type than it shows, more pages on
  * the server, none on its way, the first page in (not the last filter's, shown while the new one loads) and the last
  * page asked for not failed (that one waits for the person: asking again at once would never stop).
@@ -147,6 +158,22 @@ export function driveView(at: {
   if (at.matched > 0) return "grid";
   if (at.placeholder || at.hasNextPage) return "loading";
   return at.filtered ? "noMatch" : "empty";
+}
+
+/** Nothing in it at all (no file, no folder, nothing sought): no search or filters to sift nothing, the empty state alone. */
+export const driveBare = (view: DriveView, folders: number) => view === "empty" && folders === 0;
+
+/**
+ * The path under a folder's title: the Drive (`drive`, its name), then the folders above this one, each a way back
+ * there. Never the folder itself, which the title names, and nothing right under the Drive, where the back button is
+ * the one step up.
+ */
+export function folderSteps(
+  trail: readonly { id: string; name: string }[],
+  drive: string,
+): { id: string | null; name: string }[] {
+  const steps = [{ id: null, name: drive }, ...trail.slice(0, -1).map((f) => ({ id: f.id, name: f.name }))];
+  return steps.length < 2 ? [] : steps;
 }
 
 export type DriveSectionKey = { kind: "today" } | { kind: "week" } | { kind: "month"; year: number; month: number };

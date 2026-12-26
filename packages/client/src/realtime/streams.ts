@@ -217,6 +217,8 @@ export type LiveWork =
       requestId?: string;
       /** A rule ("Aprovar sempre") let it run without asking: whose person, a reads one or not. */
       autoApproved?: { by: string | null; reads: boolean };
+      /** The phone a phone tool's call reached, told by its end (`agent.tool`'s `phoneId`, ADR 0215 §18). */
+      phoneId?: string;
       /** What it wrote before this call (`agent.tool`'s `said`): the live trail quotes it above the call's line. */
       said?: string;
       /** A call of the computer brain's own in a code session (`agent.step`, ADR 0215): its line, as in a terminal. */
@@ -327,7 +329,12 @@ export interface AgentToolEvent {
    * answer to that request (`failed` when they said no), which ends the line that waited for it.
    */
   requestId?: string | null;
+  /** On the end of a call that reached a phone (ADR 0215 §18): which phone, for a code session to show it. */
+  phoneId?: string | null;
 }
+
+/** What an `agent.tool` end tells of its call. */
+type CallEndFields = "failed" | "slip" | "held" | "why" | "refusal" | "requestId" | "autoApproved" | "phoneId";
 
 /** A computer brain's own call (Claude Code's Read, Codex's shell) that ended with no `agent.tool`: its step line. */
 export interface AgentStepEvent {
@@ -381,6 +388,9 @@ export interface StreamsState {
 }
 
 export const emptyStreams: StreamsState = { runs: {}, finished: {} };
+
+/** A call line whose start named no call id: no end can name it either. */
+const ANON_CALL = "call-";
 
 const provisionalId = (agentId: string, threadId: string) => `pending:${agentId}:${threadId}`;
 
@@ -584,10 +594,7 @@ function applyEvent(state: StreamsState, event: StreamEvent): StreamsState {
       // A new call starts fresh; `tool: null` (the call ended) keeps the last code and output on screen.
       const newCall = event.tool !== null;
       let work = current?.work ?? [];
-      const end = (
-        w: Extract<LiveWork, { kind: "call" }>,
-        how: Pick<AgentToolEvent, "failed" | "slip" | "held" | "why" | "refusal" | "requestId" | "autoApproved"> = {},
-      ) => ({
+      const end = (w: Extract<LiveWork, { kind: "call" }>, how: Pick<AgentToolEvent, CallEndFields> = {}) => ({
         ...w,
         running: false,
         ...(w.since !== undefined ? { ms: Math.max(0, Date.now() - w.since) } : {}),
@@ -598,6 +605,7 @@ function applyEvent(state: StreamsState, event: StreamEvent): StreamsState {
         ...(how.refusal ? { refusal: how.refusal } : {}),
         ...(how.requestId ? { requestId: how.requestId } : {}),
         ...(how.autoApproved ? { autoApproved: how.autoApproved } : {}),
+        ...(how.phoneId ? { phoneId: how.phoneId } : {}),
       });
       if (!newCall && event.requestId && !event.toolUseId) {
         // A person's answer to a command that waited on them: the line that waited ends as they decided.
@@ -606,14 +614,19 @@ function applyEvent(state: StreamsState, event: StreamEvent): StreamsState {
         work = work.map((w) => (w.kind === "call" && waited(w) ? end({ ...w, held: false }, event) : w));
         return upsert(state, event, { work });
       }
+      // Read-only calls of one turn run side by side, each ending by its own id. A line with no id of its own (or a
+      // start with none) can't be matched to its end, so the next start ends it, as calls one at a time always did.
+      const besides =
+        newCall && event.toolUseId
+          ? work.filter((w) => w.kind === "call" && w.running && !w.id.startsWith(ANON_CALL))
+          : [];
       if (newCall) {
-        // A new call means the previous ones ended.
         work = [
-          ...work.map((w) => (w.kind === "call" && w.running ? end(w) : w)),
+          ...work.map((w) => (w.kind === "call" && w.running && !besides.includes(w) ? end(w) : w)),
           {
             kind: "call" as const,
             since: Date.now(),
-            id: event.toolUseId ?? `call-${work.length}`,
+            id: event.toolUseId ?? `${ANON_CALL}${work.length}`,
             tool: event.tool ?? "",
             ...(event.said ? { said: event.said } : {}),
             connector: event.connector ?? null,
@@ -639,21 +652,38 @@ function applyEvent(state: StreamsState, event: StreamEvent): StreamsState {
         });
         work.reverse();
       }
+      // A call that ended beside others still running: the bar stays on the latest of those.
+      const still = newCall ? undefined : [...work].reverse().find((w) => w.kind === "call" && w.running);
+      const at =
+        still?.kind === "call"
+          ? {
+              tool: still.tool,
+              connector: still.connector,
+              service: still.service ?? null,
+              serviceIcon: still.serviceIcon ?? null,
+              toolDetail: still.detail,
+            }
+          : {
+              tool: event.tool,
+              connector: event.connector ?? null,
+              service: event.service ?? null,
+              serviceIcon: event.serviceIcon ?? null,
+              toolDetail: event.detail ?? null,
+            };
       return upsert(state, event, {
         // At a call or between calls, not writing: its next `agent.typing` says it writes.
         status: "thinking",
         work,
-        tool: event.tool,
-        connector: event.connector ?? null,
-        service: event.service ?? null,
-        serviceIcon: event.serviceIcon ?? null,
-        toolDetail: event.detail ?? null,
+        ...at,
         // A call means the model has the turn: whatever came before it is over, even if its end was never heard.
         ...(newCall ? { code: event.code ?? null, output: [], phase: undefined } : {}),
         // A new call is the step now: its own words, or none (the call's verb says it). The computer's permission
         // check before a command is no step of its own: the command it lets through was told a moment before
         // (`agent.step`) and stays the step while it runs, or the bar would say "thinking" for as long as it takes.
-        ...(newCall && !(event.tool === PERMISSION_TOOL && !event.said && current?.step)
+        // Calls started beside one another share the first one's words.
+        ...(newCall &&
+        !(event.tool === PERMISSION_TOOL && !event.said && current?.step) &&
+        !(besides.length > 0 && !event.said)
           ? { step: event.said ? { said: event.said } : undefined }
           : {}),
       });

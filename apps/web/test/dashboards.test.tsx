@@ -96,7 +96,7 @@ describe("Dashboards: in the sidebar's More, and the list (ADR 0135 §14)", () =
         canManage: false,
       });
       const mine = fake.addBoard({ title: "Minhas metas", audience: "private" });
-      fake.addWidget(mine.id, { agentId: ATLAS_ID, title: "Meta", layout: { position: 0, w: 2, h: 1 } });
+      fake.addWidget(mine.id, { agentId: ATLAS_ID, title: "Meta", layout: { position: 0, w: 4, h: 2 } });
     });
     const home = within(section("Meu Início")).getByRole("link", { name: /Meu Início/ });
     expect(home.getAttribute("href")).toBe(`/org/${ORG_ID}/home`);
@@ -109,10 +109,10 @@ describe("Dashboards: in the sidebar's More, and the list (ADR 0135 §14)", () =
     expect(comercial.getAttribute("href")).toMatch(new RegExp(`^/org/${ORG_ID}/dashboards/`));
     const mine = within(section("Só seus")).getByRole("link", { name: "Minhas metas" });
     expect(mine.textContent).toContain("1 widget");
-    // The thumbnail: one tile per widget, as wide as the widget.
+    // The thumbnail: one tile per widget, as wide as the widget (half the board here).
     const tiles = mine.querySelectorAll(".db-thumb__tile");
     expect(tiles).toHaveLength(1);
-    expect((tiles[0] as HTMLElement).style.gridColumn).toBe("span 2");
+    expect((tiles[0] as HTMLElement).style.gridColumn).toBe("span 4");
     expect(document.querySelector(".db-group__only")).toBeNull();
   });
 
@@ -256,6 +256,13 @@ describe("a board's page", () => {
     };
     await pick("Renomear");
     const rename = screen().getByRole("dialog", { name: "Renomear" });
+    const save = within(rename).getByRole("button", { name: "Salvar" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    const about = within(rename).getByRole("textbox", { name: /descri/i });
+    await act(async () => fireEvent.change(about, { target: { value: "O que vale para 2027" } }));
+    expect(save.disabled).toBe(false);
+    await act(async () => fireEvent.change(about, { target: { value: "" } }));
+    expect(save.disabled).toBe(true);
     await act(async () => fireEvent.change(within(rename).getByLabelText("Nome"), { target: { value: "Metas 2027" } }));
     await click(within(rename).getByRole("button", { name: "Salvar" }));
     await settle(4);
@@ -295,13 +302,14 @@ describe("a board in a workspace being deleted (ADR 0088 §7)", () => {
         `/org/${ORG_ID}/dashboards/dash-m`,
         (fake) => {
           fake.addBoard({ id: "dash-m", title: "Metas", owner: { kind: "person", id: "u-walter", name: "Walter" } });
-          fake.addWidget("dash-m", { agentId: ATLAS_ID, title: "Receita hoje", layout: { position: 0, w: 1, h: 1 } });
+          fake.addWidget("dash-m", { agentId: ATLAS_ID, title: "Receita hoje", layout: { position: 0, w: 2, h: 2 } });
         },
         state,
       );
       const page = {
         share: screen().queryByRole("button", { name: "Compartilhar" }) !== null,
-        organize: screen().queryByRole("group", { name: "Metas" }) !== null,
+        // The page header's own small buttons, as Share (the mural's head has them as links).
+        organize: screen().queryByRole("button", { name: "Organizar" }) !== null,
         refresh: screen().queryAllByRole("button", { name: "Atualizar agora" }).length > 0,
       };
       // The open menu hides the page from these queries: it is read last.
@@ -329,7 +337,7 @@ describe("a board in a workspace being deleted (ADR 0088 §7)", () => {
 describe("a board on Início (ADR 0135 §18)", () => {
   const metas = (fake: FakeDashboards) => {
     fake.addBoard({ id: "dash-m", title: "Metas", owner: { kind: "person", id: "u-walter", name: "Walter" } });
-    fake.addWidget("dash-m", { agentId: ATLAS_ID, title: "Receita hoje", layout: { position: 0, w: 1, h: 1 } });
+    fake.addWidget("dash-m", { agentId: ATLAS_ID, title: "Receita hoje", layout: { position: 0, w: 2, h: 2 } });
   };
 
   test("Use on Home in the board's menu, for whoever sees it", async () => {
@@ -348,7 +356,7 @@ describe("a board on Início (ADR 0135 §18)", () => {
     expect(within(screen().getByRole("menu")).getByRole("menuitem", { name: "Tirar do Início" })).toBeTruthy();
   });
 
-  test("Início shows the board with See all; Dashboards marks it and My Home is a page", async () => {
+  test("Início shows the board, Painéis in its header; Dashboards marks it and My Home is a page", async () => {
     await open(`/org/${ORG_ID}/home`, (fake) => {
       metas(fake);
       fake.homeDashboardId = "dash-m";
@@ -360,9 +368,8 @@ describe("a board on Início (ADR 0135 §18)", () => {
     expect(grids).toHaveLength(1);
     expect(grids[0]?.textContent).toContain("Esperando você");
     expect(grids[0]?.textContent).toContain("Receita hoje");
-    expect(within(mural).getByRole("link", { name: "Ver todos" }).getAttribute("href")).toBe(
-      `/org/${ORG_ID}/dashboards`,
-    );
+    const head = document.querySelector(".ac-pagehead__actions") as HTMLElement;
+    expect(within(head).getByRole("link", { name: "Painéis" }).getAttribute("href")).toBe(`/org/${ORG_ID}/dashboards`);
     cleanup();
     await open(`/org/${ORG_ID}/dashboards`, (fake) => {
       metas(fake);

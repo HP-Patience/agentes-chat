@@ -9,7 +9,17 @@ import {
   useSkills,
 } from "@agenteschat/client";
 import { relativeTime } from "@agenteschat/client/lib/format";
-import { Button, Card, Dialog, DialogFooter, EmptyState, GroupHeading, Menu, MenuItem, Switch } from "@agenteschat/ui";
+import {
+  Button,
+  Card,
+  Dialog,
+  DialogFooter,
+  EmptyState,
+  GroupHeading,
+  MenuItem,
+  MoreMenu,
+  Switch,
+} from "@agenteschat/ui";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -163,13 +173,7 @@ export function SkillsCard() {
                   aria-label={t("skills.agentTab.toggle", { skill: skillTitle(s) })}
                   onCheckedChange={(on) => set(s, on)}
                 />
-                <Menu
-                  align="end"
-                  label={t("agent.moreActions")}
-                  trigger={
-                    <Button size="sm" variant="ghost" iconOnly icon="more" aria-label={t("agent.moreActions")} />
-                  }
-                >
+                <MoreMenu label={t("agent.moreActions")}>
                   <MenuItem
                     icon="book"
                     onSelect={() =>
@@ -188,7 +192,7 @@ export function SkillsCard() {
                       {t("skills.agentTab.deleteLocal")}
                     </MenuItem>
                   )}
-                </Menu>
+                </MoreMenu>
               </>,
               skillLine(s),
               s.ownerUserId

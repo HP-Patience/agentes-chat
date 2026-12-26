@@ -12,12 +12,16 @@ import {
   ACCOUNT_NOT_LINKED,
   authErrorText,
   EARLY_ACCESS_OTHER_EMAIL,
+  emailCodeRefusalText,
   errorText,
+  signInCodeErrorText,
   signInRefusalText,
 } from "@agenteschat/client/lib/errors";
 import { signInFor } from "@agenteschat/client/lib/guards";
 import { type HumanAction, isHumanCheckRefusal, withHumanCheck } from "@agenteschat/client/lib/human-check";
-import { serverHost } from "@agenteschat/client/lib/server";
+import { CODE_LENGTH, typedCode } from "@agenteschat/client/lib/join-requests";
+import { normalizeUserCode } from "@agenteschat/client/lib/machines";
+import { SIGN_IN_CODE_LENGTH, serverHost } from "@agenteschat/client/lib/server";
 import {
   emailTypoFix,
   isEmail,
@@ -28,9 +32,9 @@ import {
 } from "@agenteschat/client/lib/text";
 import { Button, Icon, Input, Locked } from "@agenteschat/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useAuth } from "@/auth/context";
 import { AgentAvatar } from "@/components/AgentAvatar";
@@ -49,8 +53,9 @@ import {
   thisMac,
 } from "@/lib/desktop";
 import { useHumanCheck } from "@/lib/human-check";
-import { publicOrigin } from "@/lib/public-origin";
+import { ownOrigins, publicOrigin } from "@/lib/public-origin";
 import { STORAGE_KEYS, sessionStore, storage } from "@/lib/storage";
+import { inAppPath } from "@/lib/web-push";
 
 /**
  * Sign in and sign up in one flow: the e-mail
@@ -60,7 +65,9 @@ import { STORAGE_KEYS, sessionStore, storage } from "@/lib/storage";
  * In the Mac app, Google/GitHub/Apple open in the browser and the window
  * waits for the sign-in to come back ("browser", ADR 0036). On the server the
  * app runs on this computer, its owner has no password: "Continue on this Mac"
- * asks the app, which signs them in (ADR 0060 §6).
+ * asks the app, which signs them in (ADR 0060 §6). "Have a code?" takes the one-time sign-in another device of
+ * the person's shows (Open on another device › Computer). An account with no password signs in with a code emailed
+ * to it, where the server sends email.
  */
 type Step =
   | "email"
@@ -76,7 +83,11 @@ type Step =
   | "forgotHere"
   | "sent"
   | "browser"
-  | "ownerWaits";
+  | "ownerWaits"
+  /** "Have a code?": the code another signed-in device shows. */
+  | "code"
+  /** The code emailed to an account with no password. */
+  | "emailCode";
 
 /** The steps that send something a bot could flood, and what their bot check is for (ADR 0075). */
 const STEP_ACTIONS: Partial<Record<Step, HumanAction>> = {
@@ -84,6 +95,10 @@ const STEP_ACTIONS: Partial<Record<Step, HumanAction>> = {
   password: "sign-in",
   newPassword: "sign-up",
   forgot: "password-reset",
+  // Each sends the code to the address (`sendEmailCode`).
+  noPassword: "sign-in",
+  social: "sign-in",
+  emailCode: "sign-in",
 };
 
 /** How often the Mac app's window asks whether the browser finished, and for how long. */
@@ -125,6 +140,46 @@ export function PasswordHelp({ password }: { password: string }) {
       </span>
       {help.text}
     </span>
+  );
+}
+
+/** A legal page: this app's own (`/terms`) opens in place, so the form keeps what was typed and Back returns to it. */
+function LegalLink({ url, onLeave, children }: { url: string; onLeave?: () => void; children: ReactNode }) {
+  const path = inAppPath(url, ownOrigins());
+  return path ? (
+    <Link to={path} onClick={onLeave}>
+      {children}
+    </Link>
+  ) : (
+    <a href={url}>{children}</a>
+  );
+}
+
+/** "By continuing you agree to the Terms and the Privacy policy", where the server has both. */
+export function TermsLine({
+  terms,
+  privacy,
+  onLeave,
+}: {
+  terms?: string | null;
+  privacy?: string | null;
+  /** Called before this app's own legal page opens in place of the form. */
+  onLeave?: () => void;
+}) {
+  const { t } = useTranslation();
+  if (!terms || !privacy) return null;
+  return (
+    <p className="auth__fine">
+      {t("auth.termsBefore")}
+      <LegalLink url={terms} onLeave={onLeave}>
+        {t("auth.terms")}
+      </LegalLink>
+      {t("auth.termsMiddle")}
+      <LegalLink url={privacy} onLeave={onLeave}>
+        {t("auth.privacy")}
+      </LegalLink>
+      {t("auth.termsAfter")}
+    </p>
   );
 }
 
@@ -173,9 +228,16 @@ export function AuthPage({
   const qc = useQueryClient();
   const config = useAuthConfig();
   const [step, setStep] = useState<Step>("email");
-  const [email, setEmail] = useState(initialEmail ?? "");
+  const [email, setEmail] = useState(() => initialEmail ?? sessionStore.get(STORAGE_KEYS.signInEmail) ?? "");
+  // Read once: a later visit to the sign-in (after signing out) starts empty again.
+  useEffect(() => {
+    sessionStore.remove(STORAGE_KEYS.signInEmail);
+  }, []);
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [mailed, setMailed] = useState("");
+  const [resent, setResent] = useState(false);
   const [options, setOptions] = useState<SignInOptions | null>(null);
   const canReset = config.data?.passwordReset === true;
   const refusal = refused ? signInRefusalText(t, refused, canReset) : null;
@@ -372,6 +434,57 @@ export function AuthPage({
     await enter(redirect ?? "/onboarding");
   };
 
+  const signInWithCode = async () => {
+    setPending(true);
+    setError(null);
+    const result = await auth.signInCode(code);
+    setPending(false);
+    if (!result.ok) {
+      setError(signInCodeErrorText(t, result));
+      return;
+    }
+    storage.remove(STORAGE_KEYS.signedOut);
+    await enter(redirect ?? "/");
+  };
+
+  /**
+   * Emails the account its code: a code that went out a moment ago is no refusal, the step to type it opens. On that
+   * step, with no countdown, it is: Mandar outro never says another went.
+   */
+  const sendEmailCode = async () => {
+    setPending(true);
+    setError(null);
+    const again = step === "emailCode";
+    const result = await withHumanCheck(human.check, (token) => auth.sendEmailCode(email.trim(), token), options?.pass);
+    setPending(false);
+    if (!result.ok && (again || result.code !== "reauth.code_wait")) {
+      setError(emailCodeRefusalText(t, result) ?? authErrorText(t, result));
+      return;
+    }
+    if (again) {
+      setError(null);
+      setResent(true);
+      return;
+    }
+    setMailed("");
+    setResent(false);
+    go("emailCode");
+  };
+
+  const signInWithEmailCode = async () => {
+    setPending(true);
+    setError(null);
+    setResent(false);
+    const result = await auth.signInEmailCode({ email: email.trim(), code: mailed });
+    setPending(false);
+    if (!result.ok) {
+      setError(emailCodeRefusalText(t, result) ?? authErrorText(t, result));
+      return;
+    }
+    rememberSignIn("email");
+    await enter(redirect ?? "/");
+  };
+
   const sendReset = async () => {
     setPending(true);
     setError(null);
@@ -402,7 +515,11 @@ export function AuthPage({
           ? name.trim().length > 0
           : step === "newPassword"
             ? passwordState(password) === "ok"
-            : false;
+            : step === "code"
+              ? normalizeUserCode(code).length === SIGN_IN_CODE_LENGTH
+              : step === "emailCode"
+                ? mailed.length === CODE_LENGTH
+                : false;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -417,6 +534,8 @@ export function AuthPage({
       setError(t("auth.flow.nameIsPassword"));
     } else if (step === "newPassword") void signUp();
     else if (step === "forgot") void sendReset();
+    else if (step === "code") void signInWithCode();
+    else if (step === "emailCode") void signInWithEmailCode();
   };
 
   /** The Mac app: the provider in the browser; this window keeps the verifier, shows the code and waits. */
@@ -499,7 +618,9 @@ export function AuthPage({
     email: start === "up" ? [t("auth.flow.emailUp")] : [t("auth.flow.email"), purpose ?? t("auth.flow.emailLead")],
     password: wrong ? [t("auth.flow.wrong")] : [t("auth.flow.password"), purpose ?? t("auth.flow.passwordLead")],
     social: [t("auth.flow.social", { providers: providerNames }), t("auth.flow.socialLead")],
-    noPassword: [t("auth.flow.noPassword"), local ? t("auth.desktopOwner.text") : t("auth.flow.noPasswordLead")],
+    noPassword: canReset
+      ? [t("auth.flow.noPasswordEmail"), t("auth.flow.noPasswordEmailLead")]
+      : [t("auth.flow.noPassword"), local ? t("auth.desktopOwner.text") : t("auth.flow.noPasswordLead")],
     name: [t("auth.flow.name"), t("auth.flow.nameLead")],
     newPassword: [first ? t("auth.flow.newPasswordNamed", { name: first }) : t("auth.flow.newPassword")],
     closed: [t("auth.flow.closed"), t("auth.flow.closedLead")],
@@ -521,6 +642,8 @@ export function AuthPage({
           t("auth.desktop.browserLead", { provider: browser ? t(`auth.provider.${browser.provider}`) : "" }),
         ],
     ownerWaits: [t("auth.flow.ownerWaits"), t("auth.flow.ownerWaitsLead")],
+    code: [t("auth.code.title"), t("auth.code.lead")],
+    emailCode: [t("auth.flow.emailCode"), t("auth.flow.emailCodeLead")],
   };
   // No account yet, and only the installer's owner link makes the first one: nothing to sign in to here.
   const shown: Step = config.data?.ownerClaim ? "ownerWaits" : step;
@@ -530,15 +653,20 @@ export function AuthPage({
   const help = passwordHelp(t, password);
   const mail = webmailOf(email);
   // Only with an address typed: a provider's sign-in has none, and its account is the one picked at the provider.
-  const who = email.trim() !== "" && step !== "email" && step !== "forgot" && step !== "sent" && step !== "browser" && (
-    <span className="auth__who">
-      <Icon name="mail" size={14} />
-      <span className="auth__who-email">{email.trim()}</span>
-      <button type="button" className="auth__who-change" onClick={() => go("email")}>
-        {t("auth.flow.change")}
-      </button>
-    </span>
-  );
+  const who = email.trim() !== "" &&
+    step !== "email" &&
+    step !== "forgot" &&
+    step !== "sent" &&
+    step !== "browser" &&
+    step !== "code" && (
+      <span className="auth__who">
+        <Icon name="mail" size={14} />
+        <span className="auth__who-email">{email.trim()}</span>
+        <button type="button" className="auth__who-change" onClick={() => go("email")}>
+          {t("auth.flow.change")}
+        </button>
+      </span>
+    );
 
   // Which server this signs in to, on every step, with Change: the desktop app's window of servers (it keeps several,
   // and the same screen on another one looks the same, ADR 0158), or on the web "Onde fica o seu workspace?". Said
@@ -622,6 +750,8 @@ export function AuthPage({
     name: t("auth.flow.continue"),
     newPassword: t("auth.createAccount"),
     forgot: t("auth.flow.sendLink"),
+    code: t("auth.signIn"),
+    emailCode: t("auth.signIn"),
   };
 
   return (
@@ -719,7 +849,48 @@ export function AuthPage({
                 </div>
               )}
 
-              {submitLabel[step] && human.slot}
+              {step === "code" && (
+                <div className="auth__field">
+                  <Input
+                    className="auth__big auth__codeInput"
+                    aria-label={t("auth.code.label")}
+                    placeholder={"ABCD-EFGH"}
+                    autoComplete="one-time-code"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    maxLength={16}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.toUpperCase())}
+                    invalid={error !== null}
+                    autoFocus
+                  />
+                </div>
+              )}
+
+              {step === "emailCode" && (
+                <div className="auth__field">
+                  <Input
+                    className="auth__big ac-input--code"
+                    aria-label={t("auth.flow.emailCodeLabel")}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={mailed}
+                    onChange={(e) => {
+                      setMailed(typedCode(e.target.value));
+                      setResent(false);
+                    }}
+                    invalid={error !== null}
+                    autoFocus
+                  />
+                  {resent && !error && (
+                    <span className="auth__help" role="status">
+                      {t("auth.flow.codeResent")}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {(submitLabel[step] || step === "noPassword" || step === "social") && human.slot}
 
               {error && (
                 <p className="auth__error ac-iconline" role="alert">
@@ -768,6 +939,18 @@ export function AuthPage({
                 </>
               )}
 
+              {step === "email" && start === "in" && !local && (
+                <button type="button" className="auth__quiet" onClick={() => go("code")}>
+                  {t("auth.code.ask")}
+                </button>
+              )}
+
+              {step === "code" && (
+                <button type="button" className="auth__quiet" onClick={() => go("email")}>
+                  {t("auth.flow.back")}
+                </button>
+              )}
+
               {step === "password" && (
                 <button type="button" className="auth__quiet" onClick={() => go(canReset ? "forgot" : "forgotHere")}>
                   {t("auth.forgotPassword")}
@@ -781,10 +964,40 @@ export function AuthPage({
                     providers={linkedProviders}
                     onSocial={desktop ? (p) => void signInInBrowser(p) : undefined}
                   />
+                  {canReset && (
+                    <Button type="button" variant="link" className="auth__quiet" onClick={() => void sendEmailCode()}>
+                      {t("auth.flow.codeInstead")}
+                    </Button>
+                  )}
                   <button type="button" className="auth__quiet" onClick={() => go(canReset ? "forgot" : "forgotHere")}>
                     {t("auth.flow.createPassword")}
                   </button>
                 </>
+              )}
+
+              {step === "noPassword" && canReset && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="lg"
+                  block
+                  loading={pending}
+                  onClick={() => void sendEmailCode()}
+                >
+                  {t("auth.flow.sendCode")}
+                </Button>
+              )}
+
+              {step === "emailCode" && (
+                <Button
+                  type="button"
+                  variant="link"
+                  className="auth__quiet"
+                  loading={pending}
+                  onClick={() => void sendEmailCode()}
+                >
+                  {t("auth.flow.resendCode")}
+                </Button>
               )}
 
               {step === "browser" && browserExpired && browser && (
@@ -880,14 +1093,12 @@ export function AuthPage({
                 </>
               )}
 
-              {(step === "email" || step === "newPassword") && termsUrl && privacyUrl && (
-                <p className="auth__fine">
-                  {t("auth.termsBefore")}
-                  <a href={termsUrl}>{t("auth.terms")}</a>
-                  {t("auth.termsMiddle")}
-                  <a href={privacyUrl}>{t("auth.privacy")}</a>
-                  {t("auth.termsAfter")}
-                </p>
+              {(step === "email" || step === "newPassword") && (
+                <TermsLine
+                  terms={termsUrl}
+                  privacy={privacyUrl}
+                  onLeave={() => sessionStore.set(STORAGE_KEYS.signInEmail, email)}
+                />
               )}
             </Locked>
           </div>

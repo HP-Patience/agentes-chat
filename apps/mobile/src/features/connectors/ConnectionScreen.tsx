@@ -20,7 +20,7 @@ import { connectorBrand } from "@agenteschat/client/lib/scopes";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useOrg } from "@/providers/org";
@@ -37,7 +37,7 @@ import {
   useToast,
 } from "@/ui";
 import { CoverBarBackdrop, FadingHeaderTitle, useCoverScroll } from "@/ui/cover";
-import { router } from "@/ui/navigation";
+import { NavBarScrim, router } from "@/ui/navigation";
 import { Note } from "../ai/parts";
 import { RowBones } from "../roles/parts";
 import { chooseAction, confirmAction, SettingsPage, useUnsavedGuard } from "../settings/parts";
@@ -51,21 +51,22 @@ import { ConnectorIcon } from "./ConnectorIcon";
 import { AddressSheet, ConnectSheet } from "./ConnectSheet";
 import { GitHubAppGroup } from "./GitHubApp";
 import { accountActions, headerNamesText } from "./logic";
+import { connectorsHref } from "./nav";
 import { Problem } from "./Problem";
 import { openTools } from "./ToolsScreen";
 
 /** Opens a connection's own screen (from its tile or its icon in Conectores). */
-export const openConnection = (id: string) => router.push(`/connectors/${id}`);
+export const openConnection = (id: string) => router.push(connectorsHref(`/${encodeURIComponent(id)}`) as never);
 
 /** Renomear, pushed over a connection's screen. */
-const openRename = (id: string) => router.push({ pathname: "/connectors/rename", params: { id } });
+const openRename = (id: string) => router.push(connectorsHref("/rename", { id }) as never);
 
 /**
  * A connection, a screen pushed over Conectores, laid out as the phone's settings (groups on the grouped gray): the
  * clear bar with a pen for renaming (its own screen), its title coming in once the name under the mark scrolls away
  * under it; its mark with the check, its name and its account under it; who uses
  * it (one row per agent, the level as its value, changed in place), what always asks as that group's footer; its
- * tools as one row (what waits on you under it, in amber; a screen of their own); the account (which, Reconectar,
+ * tools as one row (a screen of their own); the account (which, Reconectar,
  * another account of an MCP server, each in a sheet, and under them the request headers a server by address also
  * sends, by name); and Desconectar, alone in red, behind the system's confirmation. GitHub also lists its
  * repositories through the agentes.chat app, under who uses it. Connecting a new service stays in its sheet.
@@ -106,19 +107,15 @@ function Connection({ id }: { id: string }) {
   const acts = connectionActs(item ?? {}, me, can(org, "manage_connectors"));
   const admin = Boolean(item) && acts.change;
   const name = item ? itemName(t, item) : "";
-  // The account when it says something the name doesn't (a server's host often is its name), else how it connects
-  // through Composio (its address means nothing to people), else the category.
+  // The account when it says something the name doesn't (a server's host often is its name), else the category.
   const sub =
     item?.viaGithubApp && item.account
       ? appAccountsText(t, item.account)
       : item?.account && item.account !== name
         ? item.account
-        : item?.viaComposio
-          ? t("connectors.composio.via")
-          : item?.def
-            ? t(`connectors.category.${item.def.category}`)
-            : "";
-  const waiting = admin && item ? item.pending : 0;
+        : item?.def
+          ? t(`connectors.category.${item.def.category}`)
+          : "";
   const actions = item ? accountActions(item) : [];
   const sent = item?.server?.headerNames ?? [];
   const toTeam = () =>
@@ -195,7 +192,8 @@ function Connection({ id }: { id: string }) {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       >
-        <View style={[styles.head, { paddingTop: insets.top + 56 }]}>
+        {/* Under the clear bar: on Android as tall as the navigator says it is (Material 3's 64 under the clock). */}
+        <View style={[styles.head, { paddingTop: Platform.OS === "android" ? headerHeight : insets.top + 56 }]}>
           <ConnectorIcon
             def={item?.def ?? null}
             image={item?.image}
@@ -290,20 +288,11 @@ function Connection({ id }: { id: string }) {
               <>
                 <GroupedHeader>{t("connectors.tools")}</GroupedHeader>
                 <GroupedList>
-                  {/* One row: how many, and what waits on you under it, in the waiting color. */}
+                  {/* One row: how many, opening what each may do. */}
                   <GroupedRow
                     key="tools"
                     icon="bolt"
                     label={t("connectors.tools")}
-                    {...(waiting > 0
-                      ? {
-                          below: (
-                            <Text variant="footnote" style={[styles.bold, { color: c.amber }]}>
-                              {t("mobile.connectors.toolsWait", { count: waiting })}
-                            </Text>
-                          ),
-                        }
-                      : {})}
                     value={String(item.tools)}
                     chevron
                     onPress={() => openTools(id)}
@@ -359,6 +348,7 @@ function Connection({ id }: { id: string }) {
       </Animated.ScrollView>
       {/* What the clear bar becomes once the page scrolls under it, as on an agent's page and Você. */}
       <CoverBarBackdrop y={y} from={0} to={12} height={headerHeight} />
+      <NavBarScrim color={c.grouped} />
     </View>
   );
 }
@@ -370,7 +360,6 @@ function Connection({ id }: { id: string }) {
  */
 export function RenameConnectionScreen({ id }: { id: string }) {
   const { t } = useTranslation();
-  const toast = useToast();
   const orgId = useOrgId();
   const catalog = useCatalog();
   const connections = useConnections(orgId);
@@ -392,9 +381,8 @@ export function RenameConnectionScreen({ id }: { id: string }) {
     rename.mutate(
       { id: item.id, label: wanted },
       {
-        onSuccess: (saved) => {
+        onSuccess: () => {
           successHaptic();
-          toast({ title: t("connectors.renamed", { name: saved.label }) });
           leave();
           goBack();
         },
@@ -451,7 +439,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   head: { alignItems: "center", gap: 8, paddingHorizontal: 24, paddingBottom: 6 },
   center: { textAlign: "center" },
-  bold: { fontWeight: "600" },
   // The pushed screens' 16-point margin (the connectors list and the settings screens use it too).
   body: { paddingHorizontal: 16 },
   problem: { gap: 12 },

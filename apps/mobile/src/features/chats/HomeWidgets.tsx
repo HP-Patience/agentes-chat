@@ -1,4 +1,5 @@
 import { frozenBoard, useHomeBoard, type Widget } from "@agenteschat/client";
+import { phoneSpan } from "@agenteschat/ui/widgets/spec";
 import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -9,19 +10,19 @@ import { newWidgetHref } from "../dashboards/BoardScreen";
 import { HOME, widgetsInOrder } from "../dashboards/logic";
 import { WidgetPeek } from "../dashboards/WidgetPeek";
 import { useColors } from "../shared/hooks";
-import { CollapsibleSection } from "./HomeSection";
+import { CollapsibleSection, type SectionHold } from "./HomeSection";
 
 /** Between the cards: the lists' 12. */
 const GAP = 12;
 
 /**
- * A widget's width on the strip (ADR 0135 §15): a small one takes a column (two show whole and the third peeks past
- * the edge, so it reads as one that scrolls); a medium or large one takes two columns and the gap between them, as on
- * a board, so its rows and sentences show whole.
+ * A widget's width on the strip (ADR 0135 §15): one a quarter of the board wide takes a column (two show whole and the
+ * third peeks past the edge, so it reads as one that scrolls); one half the board wide or more takes two columns and
+ * the gap between them, as on a board, so its rows and sentences show whole.
  */
 const STRIP_WIDGET = 162;
 const STRIP_WIDE = STRIP_WIDGET * 2 + GAP;
-const isWide = (w: Widget) => w.layout.w === 2;
+const isWide = (w: Widget) => phoneSpan(w.layout.w) === 2;
 
 /** Where each card starts on the strip: its stops when a swipe lets go. */
 function stripStops(widgets: readonly Widget[]): number[] {
@@ -41,9 +42,12 @@ function stripStops(widgets: readonly Widget[]): number[] {
 export const HomeWidgets = memo(function HomeWidgets({
   collapsed,
   onToggle,
+  hold,
 }: {
   collapsed: boolean;
   onToggle: () => void;
+  /** Its header's hold: Conversas' menu for this part (hide it, arrange them), given the title it shows. */
+  hold?: (title: string) => SectionHold;
 }) {
   const { t } = useTranslation();
   const c = useColors();
@@ -59,7 +63,12 @@ export const HomeWidgets = memo(function HomeWidgets({
   const add = () => router.push(newWidgetHref(home.chosenId ?? HOME));
   // A section of Conversas like the others: its header hides the widgets (remembered on this phone) and shows them.
   return (
-    <CollapsibleSection title={title} collapsed={collapsed} onToggle={onToggle}>
+    <CollapsibleSection
+      title={title}
+      collapsed={collapsed}
+      onToggle={onToggle}
+      {...(hold ? { hold: hold(title) } : {})}
+    >
       {widgets.length > 0 || !canAdd ? (
         <SideScroll snapToOffsets={stripStops(widgets)} decelerationRate="fast" contentContainerStyle={styles.strip}>
           {widgets.map((w) => (

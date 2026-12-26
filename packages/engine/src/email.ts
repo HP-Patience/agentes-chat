@@ -15,11 +15,12 @@ import {
   schema,
   sql,
 } from "@agenteschat/db";
-import { formatMoneyUsd } from "@agenteschat/i18n/format";
+import { formatMoneyUsd, isFeminineName } from "@agenteschat/i18n/format";
 import { appLocale, localeInfo } from "@agenteschat/i18n/locale";
 import { deepMerge } from "@agenteschat/i18n/tree";
 import { nanoUsdToUsd } from "@agenteschat/providers";
 import { z } from "zod";
+import { accountDisplayName, accountNameColumns } from "./ai-accounts/name";
 import type { AccountAudienceMode } from "./ai-accounts/serves";
 import { notifiedIds } from "./approvals";
 import { agentOwnerIds } from "./audience";
@@ -215,6 +216,12 @@ export type EmailTemplate =
       support: string | null;
       url: string;
     }
+  /**
+   * A code to type on the sign-in page, for an account with no password (made from an outside chat, or by a provider),
+   * to its address `email`. No button: the page is already open. `support`: whom to write to if it wasn't them, as
+   * `deletion_code`'s. Its outbox row goes like `join_code`'s.
+   */
+  | { kind: "sign_in_code"; locale: EmailLocale; code: string; email: string; support: string | null; url: string }
   /** The link that makes this address the account's own, to the new address (`verify_email`'s words are a sign-up's). */
   | { kind: "email_change_link"; locale: EmailLocale; url: string }
   /**
@@ -222,6 +229,11 @@ export type EmailTemplate =
    * `email` back for 7 days (`EMAIL_UNDO_DAYS`).
    */
   | { kind: "email_changed"; locale: EmailLocale; email: string; newEmail: string; url: string }
+  /**
+   * A GitHub account, `login`, was linked to the account at `at` (ISO), shown in the reader's `timeZone`: `url` is "This
+   * wasn't me", a page whose button unlinks it for 7 days (`GITHUB_UNDO_MS`).
+   */
+  | { kind: "github_linked"; locale: EmailLocale; login: string; at: string; timeZone: string; url: string }
   /**
    * An outside chat surface was linked to the account (ADR 0187): `display` is how the surface shows the sender, `url`
    * the undo page that unlinks it, for 7 days.
@@ -234,15 +246,38 @@ export type EmailTemplate =
       orgName: string;
       url: string;
     } & Beside)
+  /**
+   * A sender on the surface asked to link the account (`requestLink`): `display` is how the surface shows them, `url`
+   * the app's settings on the confirm step, where the signed-in person types the digits the chat shows.
+   */
+  | ({ kind: "surface_request"; locale: EmailLocale; surface: string; display: string; url: string } & Beside)
+  /**
+   * The account's sender on the surface was linked to another account too (`confirmLink`), which the email never
+   * names: `display` is how the surface shows the sender, `url` the undo page that ends this account's own link.
+   */
+  | ({ kind: "surface_shared"; locale: EmailLocale; surface: string; display: string; url: string } & Beside)
+  /**
+   * A code to type on the surface (ADR 0187 §11), to an address with no account that a sender there typed: whoever
+   * types it gets an account with it. No button: the chat is already open. `url`: the server, for the pictures. Its
+   * outbox row goes like `join_code`'s.
+   */
+  | {
+      kind: "surface_code";
+      locale: EmailLocale;
+      surface: string;
+      display: string;
+      code: string;
+      url: string;
+      /** To an account with no workspace: typing it links that account, in a personal workspace it makes. */
+      account?: true;
+    }
+  /**
+   * A sender on the surface asked to link an account whose workspaces' assistants may not talk to it (`requestLink`):
+   * nothing was linked, and an admin can change it. `url`: the app.
+   */
+  | ({ kind: "surface_unavailable"; locale: EmailLocale; surface: string; display: string; url: string } & Beside)
   /** The surface unlinked the account because the sender's identity there changed. `url`: the server, for the pictures. */
   | ({ kind: "surface_unlinked"; locale: EmailLocale; surface: string; display: string; url: string } & Beside)
-  /**
-   * "Email me a link" or "Forgot your PIN?" on a page the surface linked to (ADR 0226): `url` is the page that chooses
-   * the PIN, once, for an hour.
-   */
-  | ({ kind: "surface_pin_reset"; locale: EmailLocale; surface: string; url: string } & Beside)
-  /** Three wrong PINs locked approving from the surface; `step` 0, 1, 2: for 15 minutes, an hour, a day. `url`: settings. */
-  | ({ kind: "surface_pin_locked"; locale: EmailLocale; surface: string; step: 0 | 1 | 2; url: string } & Beside)
   /**
    * Double opt-in for the landing page's waiting list, in the language they
    * joined in. `email` is the address being confirmed (absent in jobs queued
@@ -514,9 +549,9 @@ export async function emailAssistant(db: Executor, orgId: string | null): Promis
 
 /** The surface emails' stage: the assistant beside the phone, between two of the onboarding's agents. */
 const surfaceCrew = (assistant: Look | undefined): Look[] => {
-  // Lia, not Ada: Ada's green and headphones read as the teal, headset assistant's twin beside it.
-  const [theo, , lia] = ONBOARDING_CREW;
-  return [theo, assistant ?? ASSISTANT_LOOK, lia];
+  // Atlas and Lia: Theo's indigo and Ada's headphones read as the blue, headset assistant's twin beside it.
+  const [, , lia, atlas] = ONBOARDING_CREW;
+  return [atlas, assistant ?? ASSISTANT_LOOK, lia];
 };
 
 /** How many agents a picture shows: two on each side of the computer still fit a 320 px phone. */
@@ -579,22 +614,6 @@ export const modeStamp = async (db: Executor, orgId: string): Promise<{ personal
  */
 const inMode = <G extends { personal: object }>(group: G, personal: boolean | undefined): G =>
   personal ? deepMerge(group, group.personal) : group;
-
-/** The app's starter names that are feminine without ending in "a". */
-const FEMININE_NAMES = new Set(["iris"]);
-
-/**
- * An agent's name read as feminine for the words that agree with it ("a Ada", "o Caio"), as the apps read it: names
- * ending in "a" are (`isFeminineName` in `@agenteschat/client`, which the engine doesn't import).
- */
-function feminineName(name: string) {
-  const plain = name
-    .trim()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-  return plain.endsWith("a") || FEMININE_NAMES.has(plain);
-}
 
 /**
  * A role inside a sentence ("for billing"): lower case, unless it reads as an acronym ("SEO"). German keeps it as
@@ -999,6 +1018,20 @@ function docOf(t: EmailTemplate, sender: string | null): EmailDoc {
         c.why,
       );
     }
+    case "sign_in_code": {
+      const c = w.signInCode;
+      return doc(
+        c.subject(t.code),
+        c.preheader,
+        c.headline,
+        [
+          { p: c.body(inertText(t.email)) },
+          { code: t.code },
+          { small: t.support ? c.support(t.support) : c.noSupport },
+        ],
+        c.why,
+      );
+    }
     case "email_change_link": {
       const c = w.emailChange.link;
       return doc(
@@ -1025,6 +1058,23 @@ function docOf(t: EmailTemplate, sender: string | null): EmailDoc {
         c.why,
       );
     }
+    case "github_linked": {
+      const c = w.githubLinked;
+      const { day, time } = dayAndTime(new Date(t.at), t.timeZone, lang);
+      return doc(
+        c.subject,
+        c.preheader,
+        c.headline,
+        [
+          { p: c.body(inertText(t.login), day, time) },
+          { note: c.notYou },
+          { button: c.button, url: t.url },
+          { small: c.small },
+          fallback(t.url),
+        ],
+        c.why,
+      );
+    }
     case "surface_linked": {
       const c = w.surface.linked;
       return doc(
@@ -1042,6 +1092,67 @@ function docOf(t: EmailTemplate, sender: string | null): EmailDoc {
         { crew: surfaceCrew(t.assistant), phone: { alt: c.picture, on: true } },
       );
     }
+    case "surface_request": {
+      const c = w.surface.request;
+      return doc(
+        c.subject(t.surface),
+        c.preheader,
+        c.headline(t.surface),
+        [
+          { p: c.body(t.surface, inertSender(t.display)) },
+          { note: c.onlyYou(t.surface) },
+          { button: c.button, url: t.url },
+          { small: c.small },
+          fallback(t.url),
+        ],
+        c.why(t.surface),
+        { crew: surfaceCrew(t.assistant), phone: { alt: w.surface.linked.picture, on: true } },
+      );
+    }
+    case "surface_shared": {
+      const c = w.surface.shared;
+      return doc(
+        c.subject(t.surface),
+        c.preheader,
+        c.headline(t.surface),
+        [
+          { p: c.body(t.surface, inertSender(t.display)) },
+          { note: c.notYou },
+          { button: c.button, url: t.url },
+          { small: c.small },
+          fallback(t.url),
+        ],
+        c.why(t.surface),
+        { crew: surfaceCrew(t.assistant), phone: { alt: w.surface.linked.picture, on: true } },
+      );
+    }
+    case "surface_code": {
+      const c = t.account ? w.surface.codeAccount : w.surface.code;
+      return doc(
+        w.joinCode.subject(t.code),
+        c.preheader,
+        w.joinCode.headline,
+        [{ p: c.body(t.surface, inertSender(t.display)) }, { code: t.code }, { note: c.onlyYou }, { small: c.small }],
+        c.why(t.surface),
+      );
+    }
+    case "surface_unavailable": {
+      const c = w.surface.unavailable;
+      return doc(
+        c.subject(t.surface),
+        c.preheader,
+        c.headline(t.surface),
+        [
+          { p: c.body(t.surface, inertSender(t.display)) },
+          { note: c.askAdmin },
+          { button: c.button, url: t.url },
+          { small: c.small },
+          fallback(t.url),
+        ],
+        c.why(t.surface),
+        { crew: surfaceCrew(t.assistant), phone: { alt: c.picture, on: false } },
+      );
+    }
     case "surface_unlinked": {
       const c = w.surface.unlinked;
       return doc(
@@ -1051,32 +1162,6 @@ function docOf(t: EmailTemplate, sender: string | null): EmailDoc {
         [{ p: c.body(t.surface, inertSender(t.display)) }, { small: c.small }],
         c.why(t.surface),
         { crew: surfaceCrew(t.assistant), phone: { alt: c.picture, on: false } },
-      );
-    }
-    case "surface_pin_reset": {
-      const c = w.surface.pinReset;
-      return doc(
-        c.subject(t.surface),
-        c.preheader,
-        c.headline(t.surface),
-        [{ p: c.body(t.surface) }, { button: c.button, url: t.url }, { small: c.small }, fallback(t.url)],
-        c.why(t.surface),
-        { crew: surfaceCrew(t.assistant), phone: { alt: w.surface.linked.picture, on: true } },
-      );
-    }
-    case "surface_pin_locked": {
-      const c = w.surface.pinLocked;
-      return doc(
-        c.subject(t.surface),
-        c.preheader,
-        c.headline(t.surface),
-        [
-          { p: c.body(t.surface, c.lockedFor[t.step]) },
-          { button: c.button, url: t.url },
-          { small: c.small(t.surface) },
-        ],
-        w.surface.pinReset.why(t.surface),
-        { crew: surfaceCrew(t.assistant), phone: { alt: w.surface.linked.picture, on: true } },
       );
     }
     case "autonomy_report": {
@@ -1251,7 +1336,7 @@ function docOf(t: EmailTemplate, sender: string | null): EmailDoc {
       if (p?.agentName) {
         // The agent's name, its role and its first day are typed words: only in the body, made inert (ADR 0069).
         const agent = inertText(p.agentName);
-        const feminine = feminineName(p.agentName);
+        const feminine = isFeminineName(p.agentName);
         const today = p.today
           .map((item) => inertText(item, TODAY_SHOWN))
           .filter(Boolean)
@@ -1549,6 +1634,9 @@ export async function sendPlanWaitingEmail(db: Database, publicUrl: string, orgI
   }
 }
 
+/** Kinds no template renders anymore, which a job queued before their removal may still carry. */
+const REMOVED_TEMPLATES: ReadonlySet<string> = new Set(["computer_down", "surface_pin_reset", "surface_pin_locked"]);
+
 /** Job `email.send`. Retries on transient provider errors; permanent ones fail the job. */
 export async function sendQueuedEmail(sender: EmailSender, payload: Record<string, unknown>, art?: EmailArt) {
   const to = Array.isArray(payload.to) ? payload.to.map(String) : [];
@@ -1556,8 +1644,9 @@ export async function sendQueuedEmail(sender: EmailSender, payload: Record<strin
   const template = payload.template as EmailTemplate;
   // A reply whose words are gone was sent, or given up: its job run again (a lease lost after the send) sends nothing.
   if (template.kind === "support_reply" && !template.reply && template.text === undefined) return;
-  // A template since removed (the computer notices, ADR 0241): a job queued before that sends nothing.
-  if ((template.kind as string) === "computer_down") return;
+  // A template since removed (the computer notices, ADR 0241, the surface's PIN): a job queued before that sends
+  // nothing.
+  if (REMOVED_TEMPLATES.has(template.kind)) return;
   const { subject, html, text, inline } = renderEmail(template, art);
   await sender
     .send({
@@ -1824,10 +1913,7 @@ export async function queueAccountOpenedEmail(
   const to = payload.to as typeof from;
   const [account] = await db
     .select({
-      label: schema.machineAccounts.label,
-      kind: schema.machineAccounts.kind,
-      provider: schema.machineAccounts.provider,
-      ownerId: schema.machineAccounts.createdBy,
+      ...accountNameColumns,
       mode: right === "use" ? schema.machineAccounts.useMode : schema.machineAccounts.replyMode,
     })
     .from(schema.machineAccounts)
@@ -1865,7 +1951,7 @@ export async function queueAccountOpenedEmail(
       locale: emailLocale(owner.locale),
       orgName: org.name,
       byName: actor.name,
-      account: account.label,
+      account: accountDisplayName(account, owner.id),
       plan: planName(account.kind as BrainKind, account.provider ?? undefined),
       right,
       was: names(from),

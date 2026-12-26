@@ -92,13 +92,31 @@ describe("signing in: the e-mail, then each step the server asks for, on a scree
     // The link went: the screen says so in its place, and back to signing in is the password's screen or the e-mail.
     expect(steps).toContain('onPress={() => (step.from === "password" ? router.back() : step.toEmail())}');
     // Its pass from the e-mail's lookup still stands for the next request (ADR 0075).
-    expect(steps.match(/flow\?\.options\?\.pass,/g)?.length).toBe(3);
+    expect(steps.match(/flow\?\.options\?\.pass,/g)?.length).toBe(4);
+  });
+
+  test("an account with no password: where the server emails, a code to its address signs it in", () => {
+    const steps = flat(`${AUTH}/SignInSteps.tsx`);
+    expect(steps).toContain('authClient().$fetch("/sign-in/email-code/send", {');
+    expect(steps).toContain('if (!refused || refused.code === "reauth.code_wait") return true;');
+    expect(steps).toContain('step.push("emailCode", "noPassword")');
+    expect(steps).toContain('step.push("emailCode", "social")');
+    expect(steps).toContain(
+      'authClient().$fetch("/sign-in/email-code", { method: "POST", body: { email, code: value } })',
+    );
+    // The desktop app's words only where the server sends no email.
+    expect(steps).toContain('if (!canReset) return ( <AuthScaffold title={t("auth.flow.noPassword")}');
+  });
+
+  test("an invitation for an account with no password and no provider: the web's words, never the desktop app's", () => {
+    const steps = flat(`${AUTH}/EmailSteps.tsx`);
+    expect(steps).not.toContain("auth.flow.noPasswordLead");
+    expect(steps).toContain('[calledYou, t("auth.flow.socialLead")]');
   });
 });
 
 describe("an invitation's link: its first screen, and each step pushed over it", () => {
   test("every step has its route, beside the link's own", () => {
-    expect(existsSync(join(ROOT, "app/invite/[token].tsx"))).toBe(false);
     for (const step of ["index", "new-password", "forgot", "code", "you"]) {
       expect({ step, exists: existsSync(join(ROOT, `app/invite/[token]/${step}.tsx`)) }).toEqual({
         step,
@@ -165,7 +183,7 @@ describe("the server's address and the QR scanner", () => {
     expect(scan).toContain("<Stack.Screen options={OVER_CAMERA} />");
     // Type the address: the address's screen is the one under the scanner.
     expect(scan).not.toContain('router.replace("/server")');
-    const main = read("app/(app)/(main)/_layout.tsx");
+    const main = read("app/(app)/(main,sheet)/_layout.tsx");
     expect(main).toContain('"me/team-server": cover,');
     expect(main).toContain('"me/scan": cover,');
     expect(read("src/features/me/WorkspacesPages.tsx")).not.toContain("onBack=");

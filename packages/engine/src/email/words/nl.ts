@@ -352,6 +352,20 @@ export const words: EmailWords = {
       ],
     },
   },
+  signInCode: {
+    subject: (code) => `${code} is je code om in te loggen bij agentes.chat`,
+    preheader: "Typ hem op de inlogpagina. Hij werkt 10 minuten.",
+    headline: "Je inlogcode",
+    body: (email) => ["Typ deze code op de inlogpagina om in te loggen op het account ", { b: email }, "."],
+    support: (address) => [
+      "Hij werkt 10 minuten. Was jij dit niet? Geef hem aan niemand en schrijf naar ",
+      { mail: address },
+      ".",
+    ],
+    noSupport:
+      "Hij werkt 10 minuten. Was jij dit niet? Geef hem aan niemand en laat het weten aan wie deze server beheert.",
+    why: "Je krijgt deze e-mail omdat iemand een code vroeg om in te loggen op je agentes.chat-account.",
+  },
   emailChange: {
     code: {
       subject: (code) => `${code} is je code om je e-mailadres te wijzigen`,
@@ -661,6 +675,21 @@ export const words: EmailWords = {
       },
     },
   },
+  githubLinked: {
+    subject: "Er is een GitHub-account aan je agentes.chat-account gekoppeld",
+    preheader: "Was jij het niet? Je kunt het 7 dagen lang ontkoppelen.",
+    headline: "Er is een GitHub-account gekoppeld",
+    body: (login, day, time) => [
+      "Het GitHub-account ",
+      { b: login },
+      ` is op ${day} om ${time} aan je account gekoppeld. Reacties ervan op GitHub wekken nu agents namens jou.`,
+    ],
+    notYou:
+      "Was jij het niet? Druk binnen 7 dagen op de knop. Het GitHub-account wordt ontkoppeld en elke sessie van je account wordt afgemeld.",
+    button: "Dit was ik niet",
+    small: "Was jij het wel? Dan hoef je niets te doen.",
+    why: "Je krijgt deze e-mail omdat er een GitHub-account aan je agentes.chat-account is gekoppeld.",
+  },
   surface: {
     linked: {
       subject: (surface) => `${surface} is gekoppeld aan je agentes.chat-account`,
@@ -687,26 +716,69 @@ export const words: EmailWords = {
       why: (surface) => `Je krijgt deze e-mail omdat ${surface} aan je agentes.chat-account gekoppeld was.`,
       picture: "Je assistent, niet meer op je telefoon",
     },
-    pinReset: {
-      subject: (surface) => `Kies je ${surface}-pincode`,
-      preheader: "Kies de pincode waarmee je acties via je chat-app goedkeurt.",
-      headline: (surface) => `Kies je ${surface}-pincode`,
-      body: (surface) =>
-        `Iemand vroeg om een link om de pincode te kiezen waarmee je acties via ${surface} goedkeurt. Was jij het? Kies hem dan op de pagina die deze knop opent.`,
-      button: "Mijn pincode kiezen",
-      small: "De link werkt één keer, een uur lang. Was jij het niet? Negeer deze e-mail. Er verandert niets.",
-      why: (surface) => `Je krijgt deze e-mail omdat ${surface} aan je agentes.chat-account gekoppeld is.`,
+    request: {
+      subject: (surface) => `Iemand vroeg om ${surface} te koppelen aan je agentes.chat-account`,
+      preheader: "Bevestig het in de app alleen als je er zojuist zelf om vroeg.",
+      headline: (surface) => `${surface} koppelen aan je account?`,
+      body: (surface, display) => [{ b: display }, ` op ${surface} vroeg om namens jou met je assistent te praten.`],
+      onlyYou: (surface) =>
+        `Bevestig alleen als jij dit bent en je nu op ${surface} zit. De chat daar toont twee cijfers. Typ ze in de app om te koppelen.`,
+      button: "App openen om te bevestigen",
+      small:
+        "Het verzoek werkt 10 minuten, met één poging. Was jij het niet? Negeer deze e-mail. Er wordt niets gekoppeld.",
+      why: (surface) =>
+        `Je krijgt deze e-mail omdat iemand op ${surface} vroeg om je agentes.chat-account te koppelen.`,
     },
-    pinLocked: {
-      subject: (surface) => `Je ${surface}-pincode is geblokkeerd`,
-      preheader: "Drie keer achter elkaar een verkeerde pincode. Goedkeuren via je chat-app is voorlopig gepauzeerd.",
-      headline: (surface) => `Je ${surface}-pincode is geblokkeerd`,
-      body: (surface, time) =>
-        `Iemand typte drie keer achter elkaar een verkeerde pincode om een actie via ${surface} goed te keuren. Goedkeuren via ${surface} is ${time} gepauzeerd.`,
-      lockedFor: ["15 minuten", "1 uur", "24 uur"],
-      small: (surface) =>
-        `Was jij het? Probeer het later opnieuw. Zo niet, ontkoppel ${surface} in je meldingsinstellingen, zodat niemand er nog mee kan goedkeuren.`,
-      button: "Meldingsinstellingen openen",
+    shared: {
+      subject: (surface) => `Er is nog een account gekoppeld aan je ${surface}`,
+      preheader: "Je eigen koppeling werkt zoals voorheen. Was jij het niet? Ontkoppel die van jou.",
+      headline: (surface) => `Nog een account op je ${surface}`,
+      body: (surface, display) => [
+        { b: display },
+        ` op ${surface} praat met je assistent en is zojuist ook aan een ander agentes.chat-account gekoppeld. Wie van daaruit schrijft, kiest met welk account er wordt gepraat.`,
+      ],
+      notYou: "Was jij het niet? Ontkoppel die van jou. Berichten van daar bereiken je account dan meteen niet meer.",
+      button: "Mijn koppeling verbreken",
+      small: "Was jij het wel? Dan hoef je niets te doen. Je koppeling werkt zoals voorheen.",
+      why: (surface) => `Je krijgt deze e-mail omdat ${surface} aan je agentes.chat-account is gekoppeld.`,
+    },
+    code: {
+      preheader: "Typ hem in de chat om je account te maken. Hij werkt 10 minuten.",
+      body: (surface, display) => [
+        { b: display },
+        ` op ${surface} vroeg om een agentes.chat-account te maken met dit adres. Ben jij dat? Typ deze code dan daar in de chat.`,
+      ],
+      onlyYou: "Ben jij dit niet? Geef deze code aan niemand. Wie hem typt, krijgt een account met jouw adres.",
+      small: "Hij werkt 10 minuten. Was jij het niet? Negeer deze e-mail. Er wordt geen account gemaakt.",
+      why: (surface) =>
+        `Je krijgt deze e-mail omdat iemand op ${surface} dit adres heeft ingevuld om een agentes.chat-account te maken.`,
+    },
+    codeAccount: {
+      preheader: "Typ hem in de chat om je account te koppelen. Hij werkt 10 minuten.",
+      body: (surface, display) => [
+        { b: display },
+        ` op ${surface} vroeg om namens jou met je assistent te praten. Ben jij dat? Typ deze code dan daar in de chat. Je werkruimte wordt gemaakt en de chat wordt eraan gekoppeld.`,
+      ],
+      onlyYou: "Ben jij dit niet? Geef deze code aan niemand. Wie hem typt, praat namens jou met je assistent.",
+      small: "Hij werkt 10 minuten. Was jij het niet? Negeer deze e-mail. Er wordt niets gekoppeld.",
+      why: (surface) =>
+        `Je krijgt deze e-mail omdat iemand op ${surface} vroeg om je agentes.chat-account te koppelen.`,
+    },
+    unavailable: {
+      subject: (surface) => `Je assistent kan nog niet met je praten op ${surface}`,
+      preheader: "Er is niets gekoppeld. Een beheerder van je werkruimte kan dat veranderen.",
+      headline: (surface) => `${surface} is niet gekoppeld`,
+      body: (surface, display) => [
+        { b: display },
+        ` op ${surface} vroeg om namens jou met je assistent te praten. In je werkruimtes staat de assistent niet voor je open, dus er is niets gekoppeld.`,
+      ],
+      askAdmin:
+        "Wil je hem gebruiken? Vraag een beheerder van je werkruimte om de assistent met je te laten praten. Vraag het daarna opnieuw vanuit de chat.",
+      button: "agentes.chat openen",
+      small: "Was jij het niet? Negeer deze e-mail.",
+      why: (surface) =>
+        `Je krijgt deze e-mail omdat iemand op ${surface} vroeg om je agentes.chat-account te koppelen.`,
+      picture: "Je assistent, nog niet op je telefoon",
     },
   },
   supportReply: {

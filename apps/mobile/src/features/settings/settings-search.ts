@@ -4,7 +4,7 @@ import { isPersonal } from "@agenteschat/client/lib/workspace-mode";
 import type { IconName } from "@/ui";
 import { fold } from "../search/logic";
 import {
-  GROUP_LABEL,
+  groupLabel,
   PERSONAL_ICON,
   personalSections,
   SECTION_SHORT,
@@ -131,6 +131,15 @@ function mine(reach: SettingsReach): SettingEntry[] {
       href: "/me/start",
       words: `${WORDS}.start`,
     },
+    {
+      id: "homeLayout",
+      scope: "me",
+      icon: "filter",
+      label: "mobile.homeLayout.title",
+      path: [ME, PREFERENCES, "mobile.me.appearance"],
+      href: "/me/home-layout",
+      words: `${WORDS}.homeLayout`,
+    },
     org?.showActivity !== undefined && {
       id: "activity",
       scope: "me",
@@ -145,7 +154,7 @@ function mine(reach: SettingsReach): SettingEntry[] {
       scope: "me",
       icon: "text",
       label: "settings.account.chat.title",
-      path: pref,
+      path: [ME, PREFERENCES, "mobile.me.appearance"],
       href: "/me/chat-look",
       words: `${WORDS}.chatLook`,
     },
@@ -154,7 +163,7 @@ function mine(reach: SettingsReach): SettingEntry[] {
       scope: "me",
       icon: "image",
       label: "settings.account.chat.wallpaper.title",
-      path: [ME, PREFERENCES, "settings.account.chat.title"],
+      path: [ME, PREFERENCES, "mobile.me.appearance", "settings.account.chat.title"],
       href: "/me/chat-wallpaper",
       words: `${WORDS}.wallpaper`,
     },
@@ -163,7 +172,7 @@ function mine(reach: SettingsReach): SettingEntry[] {
       scope: "me",
       icon: "agent",
       label: "mobile.me.agentStyle",
-      path: pref,
+      path: [ME, PREFERENCES, "mobile.me.appearance"],
       href: "/me/agent-style",
       words: `${WORDS}.agentStyle`,
     },
@@ -172,7 +181,7 @@ function mine(reach: SettingsReach): SettingEntry[] {
       scope: "me",
       icon: "sound",
       label: "mobile.me.sounds",
-      path: pref,
+      path: [ME, PREFERENCES, "mobile.me.appearance"],
       pick: "sounds",
       words: `${WORDS}.sounds`,
     },
@@ -180,8 +189,8 @@ function mine(reach: SettingsReach): SettingEntry[] {
       id: "appearance",
       scope: "me",
       icon: "sun",
-      label: "mobile.me.appearance",
-      path: pref,
+      label: "shell.theme",
+      path: [ME, PREFERENCES, "mobile.me.appearance"],
       pick: "appearance",
       words: `${WORDS}.appearance`,
     },
@@ -190,7 +199,7 @@ function mine(reach: SettingsReach): SettingEntry[] {
       scope: "me",
       icon: "image",
       label: "appIcon.title",
-      path: pref,
+      path: [ME, PREFERENCES, "mobile.me.appearance"],
       href: "/me/app-icon",
       words: `${WORDS}.appIcon`,
     },
@@ -238,7 +247,10 @@ function workspace(reach: SettingsReach): SettingEntry[] {
         const { main, advanced } = personalSections(org, reach.others);
         return [...main.map((s) => entry(s, [SETTINGS])), ...advanced.map((s) => entry(s, [SETTINGS, ADVANCED]))];
       })()
-    : visibleSections(org).map((s) => entry(s, [SETTINGS, GROUP_LABEL[s.group]]));
+    : visibleSections(org).map((s) => {
+        const group = groupLabel(s.group);
+        return entry(s, group ? [SETTINGS, group] : [SETTINGS]);
+      });
   const usage = sections.find((s) => s.id === "usage");
   // Under IA e uso, which a team's group already names ("Configurações › IA e uso", not twice).
   const underUsage = usage && (usage.path.at(-1) === usage.label ? usage.path : [...usage.path, usage.label]);

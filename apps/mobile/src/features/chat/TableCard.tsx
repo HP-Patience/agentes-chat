@@ -11,6 +11,7 @@ import { useColors } from "../shared/hooks";
 import { copyText, PushedHeader } from "../shared/parts";
 import { CardMore, CopyButton, FullScreenButton } from "./CodeCard";
 import type { Block, Inline } from "./logic";
+import { useWordsCard } from "./look";
 import { cellText, Table } from "./MessageSpans";
 
 type TableBlock = Pick<Extract<Block, { kind: "table" }>, "header" | "rows" | "align">;
@@ -37,13 +38,13 @@ const tsvOf = ({ header, rows }: TableBlock) =>
  */
 export const TableCard = memo(function TableCard({ header, rows, align }: TableBlock) {
   const { t } = useTranslation();
-  const c = useColors();
   const previewed = tablePreviewed(rows.length);
   const shown = useMemo(() => (previewed ? rows.slice(0, TABLE_PREVIEW_ROWS) : rows), [previewed, rows]);
   const tsv = useMemo(() => tsvOf({ header, rows, align }), [header, rows, align]);
   const open = () => openTable({ header, rows, align });
+  const frame = useWordsCard();
   return (
-    <View style={[styles.card, { backgroundColor: c.sunken, borderColor: c.line }]}>
+    <View style={[styles.card, { backgroundColor: frame.fill, borderColor: frame.edge }]}>
       <View style={styles.top}>
         <Text variant="label" tone="faint" style={styles.label} numberOfLines={1}>
           {t("mobile.table.label", { count: rows.length })}
@@ -51,7 +52,7 @@ export const TableCard = memo(function TableCard({ header, rows, align }: TableB
         <CopyButton text={tsv} label={t("mobile.table.copy")} />
         <FullScreenButton onPress={open} />
       </View>
-      <Table header={header} rows={shown} align={align} surface={c.sunken} bare />
+      <Table header={header} rows={shown} align={align} surface={frame.fill} bare />
       {previewed ? <CardMore label={t("mobile.table.more", { count: rows.length })} onPress={open} /> : null}
     </View>
   );
@@ -94,9 +95,10 @@ export function TableScreen() {
       </View>
     );
   }
+  // The copy's word is copyText's to say (Android 13 and later say it themselves); a refusal is said everywhere.
   const copy = () => {
-    void copyText(tsvOf(table)).then((ok) =>
-      toast(ok ? { title: t("mobile.table.copied"), icon: "check" } : { title: t("mobile.app.failed"), icon: "x" }),
+    void copyText(tsvOf(table), { confirm: () => toast({ title: t("mobile.table.copied"), icon: "check" }) }).then(
+      (ok) => ok || toast({ title: t("mobile.app.failed"), icon: "x" }),
     );
   };
   return (

@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { migrateInSteps, migrationsFolder } from "../src/client";
+import { rowsOf, sql } from "../src";
+import { type Database, migrateInSteps, migrationsFolder } from "../src/client";
+import { assertMigrationsMatch, knownMigrations } from "../src/migration-guard";
+import { createTestDatabase, runMigration } from "./pglite";
 
 const migrations = readMigrationFiles({ migrationsFolder });
 /** 0215 adds channel_kind's `task`, and 0229 uses it: a server from before 0215 meets both in one update. */
@@ -59,6 +64,103 @@ test("an index of a busy table is built in no transaction, and again when a buil
     );
     await migrateInSteps(db, migrationsFolder);
     expect(await state()).toEqual({ applied: migrations.length, valid: 3 });
+  } finally {
+    await pg.close();
+  }
+}, 180_000);
+
+test("the run and lane indexes build concurrently, and again over a build that was cut short", async () => {
+  const at = migrations.findIndex((m) => m.sql.some((s) => s.includes('"outbox_pending_kind_idx"')));
+  expect(at).toBeGreaterThan(0);
+  const pg = new PGlite({ extensions: { vector } });
+  const db = drizzle(pg);
+  const valid = async () => {
+    const { rows } = await pg.query<{ n: number }>(
+      `select count(*)::int as n from pg_index
+        where indexrelid = any (array['audit_log_run_action_idx', 'outbox_pending_kind_idx']::regclass[]) and indisvalid`,
+    );
+    return rows[0]?.n;
+  };
+  try {
+    await migrateInSteps(db, migrationsFolder, at);
+    expect(await refusal(db)).toContain("CONCURRENTLY cannot run inside a transaction block");
+    await migrateInSteps(db, migrationsFolder, at + 1);
+    expect(await valid()).toBe(2);
+    await pg.exec(
+      `update pg_index set indisvalid = false
+         where indexrelid = any (array['audit_log_run_action_idx', 'outbox_pending_kind_idx']::regclass[]);
+       delete from drizzle.__drizzle_migrations where created_at = ${migrations[at]?.folderMillis}`,
+    );
+    await migrateInSteps(db, migrationsFolder);
+    expect(await valid()).toBe(2);
+  } finally {
+    await pg.close();
+  }
+}, 180_000);
+
+test("the open jobs' key index: one built by hand is kept, one a cut-short build left invalid is built again", async () => {
+  const { db, close } = await createTestDatabase();
+  const index = async () =>
+    rowsOf<{ oid: number; valid: boolean }>(
+      await db.execute(
+        sql`select indexrelid::int as oid, indisvalid as valid from pg_index where indexrelid = 'outbox_open_dedupe2_idx'::regclass`,
+      ),
+    )[0];
+  try {
+    const built = await index();
+    expect(built?.valid).toBe(true);
+    await runMigration(db, "outbox_open_dedupe");
+    expect(await index()).toEqual(built);
+
+    await db.execute(
+      sql`update pg_index set indisvalid = false where indexrelid = 'outbox_open_dedupe2_idx'::regclass`,
+    );
+    await runMigration(db, "outbox_open_dedupe");
+    expect(await index()).toMatchObject({ valid: true });
+    expect((await index())?.oid).not.toBe(built?.oid);
+    const left = await db.execute(sql`select 1 from pg_class where relname = 'outbox_open_dedupe_idx'`);
+    expect(rowsOf(left)).toHaveLength(0);
+  } finally {
+    await close();
+  }
+});
+
+test("a deployed fork upgrades through the upstream migrations and keeps existing settings and checkpoints", async () => {
+  const pg = new PGlite({ extensions: { vector } });
+  const db = drizzle(pg);
+  const bootDb = db as unknown as Database;
+  const known = knownMigrations(migrationsFolder);
+  const forkAt = known.findIndex((row) => row.tag === "0375_live_activity_channels");
+  const legacy = `${migrationsFolder}/fork-before-0421`;
+  const journal = JSON.parse(readFileSync(`${legacy}/journal.json`, "utf8")) as { tag: string; when: number }[];
+  try {
+    expect(forkAt).toBeGreaterThan(0);
+    await migrateInSteps(db, migrationsFolder, forkAt);
+    for (const entry of journal) {
+      const source = readFileSync(`${legacy}/${entry.tag}.sql`, "utf8");
+      for (const statement of source.split("--> statement-breakpoint")) await pg.exec(statement);
+      const hash = createHash("sha256").update(source).digest("hex");
+      await pg.query("insert into drizzle.__drizzle_migrations (hash, created_at) values ($1, $2)", [hash, entry.when]);
+    }
+    await pg.exec(`
+      insert into organizations (id, name) values ('00000000-0000-4000-8000-000000000001', 'Example');
+      insert into channels (org_id, name, dm_context) values
+        ('00000000-0000-4000-8000-000000000001', 'test', '{"summary":"Keep this checkpoint"}');
+      insert into instance_secrets (name, ciphertext, wrapped_data_key, kek_id, key_hint, endpoint)
+        values ('typesafe', 'fixture', 'fixture', 'fixture', 'none', 'https://example.com');
+    `);
+    await assertMigrationsMatch(bootDb, migrationsFolder);
+    await migrateInSteps(db, migrationsFolder);
+    await assertMigrationsMatch(bootDb, migrationsFolder);
+    expect((await pg.query("select dm_context->>'summary' as summary from channels where name = 'test'")).rows).toEqual(
+      [{ summary: "Keep this checkpoint" }],
+    );
+    expect((await pg.query("select endpoint from instance_secrets where name = 'typesafe'")).rows).toEqual([
+      { endpoint: "https://example.com" },
+    ]);
+    expect((await pg.query("select count(*)::int as count from drizzle.__drizzle_migrations")).rows).toEqual([
+      { count: known.length },
+    ]);
   } finally {
     await pg.close();
   }

@@ -211,9 +211,10 @@ export const oauthClients = pgTable(
 );
 
 /**
- * Tools of a custom MCP server and how an admin classified each one:
- * `read`, `write`, or `approval` (write that always asks a person). Null =
- * not classified yet: never shown to agents.
+ * Tools of a custom MCP server and the level agents get each at: `read`,
+ * `write`, `approval` (write that always asks a person) or `off`. A tool comes
+ * in with one (ADR 0016 addendum of 2026-12-09); null only on a row stored
+ * before that and not listed since: never shown to agents.
  */
 export const customTools = pgTable(
   "custom_tools",
@@ -228,7 +229,7 @@ export const customTools = pgTable(
     readOnlyHint: boolean(),
     /** The server's `destructiveHint` annotation, when it sends one. */
     destructiveHint: boolean(),
-    /** What we suggest before an admin decides: `read`, `write` or `approval`. */
+    /** What the classifier says: `read`, `write` or `approval`. */
     suggestedAccess: text(),
     access: text(),
     /** Shown to people (approval cards, permissions), in pt-BR. */
@@ -247,7 +248,7 @@ export const customTools = pgTable(
     suggestionReason: text(),
     /** Deletes, sends, pays, publishes…: may only ask for approval or be off. */
     sensitive: boolean().notNull().default(false),
-    /** A person confirmed the level of an ambiguous tool (until then it waits in "needs your decision"). */
+    /** A person set the level of an ambiguous tool (until then the apps mark it new). */
     confirmedAt: timestamp({ withTimezone: true }),
   },
   (t) => [unique().on(t.connectionId, t.name), index().on(t.orgId)],
@@ -363,6 +364,30 @@ export const githubItems = pgTable(
     foreignKey({ columns: [t.orgId, t.agentId], foreignColumns: [agents.orgId, agents.id] }).onDelete("cascade"),
     unique().on(t.orgId, t.repo, t.number),
   ],
+);
+
+/**
+ * Where the GitHub poller left off on one repository's stream (ADR 0156 addendum of 2026-12-02), on a server GitHub's
+ * webhook doesn't reach. `since` is GitHub's own time of the last item read, asked again inclusively, so an unchanged
+ * answer comes back as a 304 to `etag`, which GitHub doesn't count against the rate limit. Streams: `issue_comments`,
+ * `review_comments`, `issues`, `reviews:<number>`.
+ */
+export const githubPollCursors = pgTable(
+  "github_poll_cursors",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    orgId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    /** `owner/name`, lowercased. */
+    repo: text().notNull(),
+    stream: text().notNull(),
+    since: timestamp({ withTimezone: true }).notNull(),
+    /** The ETag of the answer to `since` as it is now; `not_pull` for a `reviews:` stream whose number is an issue. */
+    etag: text(),
+    updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique().on(t.orgId, t.repo, t.stream)],
 );
 
 /** How a connector's tools reach it: our own code, an MCP server, or this server's Composio project. */

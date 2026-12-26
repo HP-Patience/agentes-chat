@@ -10,6 +10,7 @@ import {
 import { type Config, connectorOAuthApps, githubAppConfig, mcpCallerIdentity } from "@agenteschat/config";
 import type { Database } from "@agenteschat/db";
 import {
+  type ActionServices,
   AntigravityBrain,
   APP_FAULT_HINT,
   type ArtifactDeps,
@@ -22,6 +23,7 @@ import {
   CodexBrain,
   type ContextDeps,
   CursorBrain,
+  codeSessionTurnPermissions,
   composioConnectorsOf,
   connectOverHttp,
   connectorMediaLinks,
@@ -30,6 +32,7 @@ import {
   createApprovalRequestToolSource,
   createArtifactToolSource,
   createAskAgentToolSource,
+  createAskLocationToolSource,
   createAskUserToolSource,
   createBlobStoreResolver,
   createBlockToolSource,
@@ -76,25 +79,31 @@ import {
   createMissionToolSource,
   createModelGateway,
   createNativeConnectorToolSource,
+  createNotebookToolSource,
   createPassToolSource,
   createPermissionToolSource,
   createPersonAppsToolSource,
+  createProductHelpToolSource,
   createReactToolSource,
   createReleaseAsksToolSource,
   createSandboxToolSource,
   createSayNowToolSource,
   createScheduleToolSource,
+  createSendFileToolSource,
   createSessionScreening,
   createSetStatusToolSource,
   createSetupToolSource,
   createSkillToolSource,
   createSpeechSettings,
   createStreamBroker,
+  createSurfaceUndoToolSource,
+  createSurfaceViewToolSource,
   createTalker,
   createTeamStatusToolSource,
   createToolGateway,
   createUsageToolSource,
   createVaultToolSource,
+  createVideos,
   createWebhookCallToolSource,
   createWebToolSource,
   createWikiToolSource,
@@ -121,8 +130,8 @@ import {
   isAgentesCloud,
   type JobDeps,
   type Judge,
+  keepAgentPicture,
   type LiveDeps,
-  locksTurn,
   type MailDeps,
   type McpConnect,
   messageRouter,
@@ -132,6 +141,7 @@ import {
   OpencodeBrain,
   officeLiveExporter,
   outboundFetch,
+  ownMcpFields,
   platformCapJudge,
   prepareAgentCode,
   probeMcpServer,
@@ -148,6 +158,7 @@ import {
   resolveSummaryModel,
   type SandboxDeps,
   type ScheduleReader,
+  type SiteIcons,
   type SkillDeps,
   type StorageDeps,
   setLiveExporter,
@@ -159,6 +170,7 @@ import {
   standingJudge,
   streamClosed,
   type ToolSource,
+  turnLock,
   type VaultDeps,
   type VoiceDeps,
   warmAgentBrowser,
@@ -197,6 +209,8 @@ export interface EngineOptions {
    * its first model call while they type (`ROUTER_QUIET_MS`).
    */
   routerQuietMs?: number;
+  /** Websites' icons (ADR 0278 §9); absent (tests): a message's sites are left alone. */
+  siteIcons?: SiteIcons;
   /** Tests: a fake judge (no model calls for "is this a stop?" and the like). */
   judge?: Judge;
   /** Tests: a fake writer of the working line's first words, or null for none (no model call at a run's start). */
@@ -364,6 +378,8 @@ export function buildEngine(o: EngineOptions) {
     errors: o.errors,
     keyWrappers,
   });
+  // The plans signed in on people's computers check a change where no key or judge can.
+  context.plans = machineHub;
   // Live files (ADR 0196): the documents this process hosts, for people's sockets and for agents' tools, which may run
   // in any process. A change crosses processes through the database and pub/sub, so it names this one (`replicaId`).
   const liveDeps: LiveDeps = {
@@ -389,6 +405,8 @@ export function buildEngine(o: EngineOptions) {
     wake: () => void adapters.pubsub.publish(WAKE_TOPIC, { type: "wake" }).catch(() => {}),
     log: o.log,
   });
+  // Clips agents make (ADR 0293): handed to their provider by `generate_video`, followed by the `video.check` job.
+  const videos = createVideos({ db, artifacts, gateway, pubsub: adapters.pubsub, log: o.log });
   const workspaceComputer =
     config.MACHINE_PROVISIONING === "external" ? { billing: Boolean(config.BILLING_URL) } : undefined;
   const sandbox: SandboxDeps = {
@@ -467,10 +485,22 @@ export function buildEngine(o: EngineOptions) {
   });
   // The workspace's cap of live background works (ADR 0121 §7).
   setWorkOrgCap(config.AGENT_WORK_MAX_PER_ORG);
+  // What the screens' routes pass (`actionServices` in routes/app/context.ts), from what this process holds: the right
+  // hand's catalog actions, and their Undo by words on an outside chat.
+  const actionServices: ActionServices = {
+    hooks: { hooks: hookConfig(config), keyWrappers, rateLimiter: adapters.rateLimiter },
+    routines: { context, mail: adapters.mail, hooks: hookConfig(config), connectors: connectorDeps },
+    connectors: { ...connectorDeps, resolveHost: o.resolveHost },
+    mail: { keyWrappers, mail: adapters.mail, publicUrl: config.PUBLIC_URL, resolveHost: o.resolveHost },
+    artifacts,
+    hub: machineHub,
+  };
   const tools = createToolGateway({
     sources: [
       // A question for what the agent could find, or a secret asked in the chat, is held first (ADR 0109).
       createAskUserToolSource({ judge: context.judge, tools: () => tools }),
+      // The person shares where they are, once, from a card (ADR 0277).
+      createAskLocationToolSource(),
       // Missing something a request needs: ask for it (an approval card) instead of failing.
       createPermissionToolSource(),
       // The agent browser asks a person for help (ADR 0040 §6).
@@ -526,9 +556,19 @@ export function buildEngine(o: EngineOptions) {
       // Runs nobody called by name may stay quiet (reply-policy.ts): listed only for them.
       createPassToolSource(),
       createArtifactToolSource(artifacts),
+      // A Drive file to an upload address an app handed out, from the server, for every brain.
+      createSendFileToolSource({ ...artifacts, fetch: outboundFetch({ resolveHost: o.resolveHost }) }),
       // Spreadsheets, presentations and canvases agents edit with people, and images onto a canvas (ADR 0196, 0197);
       // pictures from the web are downloaded through the public-address guard (ADR 0196 §8).
-      createLiveFileToolSource({ artifacts, live, images, web: { resolveHost: o.resolveHost } }),
+      createLiveFileToolSource({
+        artifacts,
+        live,
+        images,
+        videos,
+        web: { resolveHost: o.resolveHost },
+        // A canvas's screens are laid out by the agent's own browser when it has one (ADR 0276).
+        screens: browserTools.screens,
+      }),
       // Comments on a picture, a video or a PDF, seen, made and resolved by the agent there (ADR 0208).
       createCommentToolSource({ artifacts, pubsub: adapters.pubsub, judge: context.judge }),
       // Live blocks and votes in the agent's own conversation (ADR 0113).
@@ -538,12 +578,17 @@ export function buildEngine(o: EngineOptions) {
       // Setting up the workspace from the chat: Connect cards a person clicks, channels with Undo, new agents proposed.
       createSetupToolSource({
         pubsub: adapters.pubsub,
-        ai: { gateway },
+        ai: { gateway, machines: machineHub },
         context,
         catalog: { oauthApps: connectorDeps.oauthApps, mail: adapters.mail, composio },
         server: { publicUrl: config.PUBLIC_URL, secret: config.AGENTES_SECRET },
         probe: (url) => probeMcpServer({ ...connectorDeps, resolveHost: o.resolveHost }, url),
+        services: actionServices,
       }),
+      // A link to a page of ours with the right hand's reply on an outside chat (ADR 0187 §12).
+      createSurfaceViewToolSource(),
+      // Undo by words of what the right hand made at once for the person on an outside chat (ADR 0187).
+      createSurfaceUndoToolSource({ pubsub: adapters.pubsub, services: actionServices }),
       createIssueToolSource(artifacts),
       // Dashboards and widgets (ADR 0135 §10): boards for the person, and a widget run's only voice (`update_widget`).
       createDashboardToolSource({ db, pubsub: adapters.pubsub, context, ai: { gateway, machines: machineHub } }),
@@ -564,6 +609,8 @@ export function buildEngine(o: EngineOptions) {
       }),
       createWikiToolSource({ pubsub: adapters.pubsub, search: context }),
       createContextToolSource(context),
+      createNotebookToolSource(),
+      createProductHelpToolSource(isAgentesCloud(config.PUBLIC_URL) ? "cloud" : "selfhost"),
       createConnectorToolSource({
         ...connectorDeps,
         artifacts,
@@ -679,6 +726,9 @@ export function buildEngine(o: EngineOptions) {
   // The agent's Chrome started ahead of its first command (ADR 0040 §11): a head start, so a refusal costs nothing.
   const warmBrowser = (at: Parameters<typeof warmAgentBrowser>[2]) =>
     void warmAgentBrowser(db, machineHub, at).catch(() => {});
+  // The page's picture for the agent's card (ADR 0040 §22): without it, the one from before stays.
+  const keepPicture = (at: Parameters<typeof keepAgentPicture>[2]) =>
+    void keepAgentPicture(db, machineHub, at).catch(() => {});
   // The agent browser's live view (ADR 0040 §7): the runner's frames go to viewers in memory. Its log says how each
   // view's own socket went (§7.1).
   const browserLive = createBrowserLive({
@@ -686,6 +736,7 @@ export function buildEngine(o: EngineOptions) {
     pubsub: adapters.pubsub,
     hub: machineHub,
     warm: warmBrowser,
+    keepPicture,
     log: o.log,
   });
   // The agent's pointer on its desktop (ADR 0062): to each person who has that screen open, the newest kept here.
@@ -708,7 +759,7 @@ export function buildEngine(o: EngineOptions) {
   // Agents' desktops and terminals (ADR 0058): each person's stream paired with the runner's data socket for it,
   // its access checked again while open; control changing hands closes the views it hides. Where sessions are
   // screened no terminal opens: a shell nobody screens would be the way around it.
-  const egressRelay = createEgressRelay({ db, hub: machineHub, log: o.log });
+  const egressRelay = createEgressRelay({ db, hub: machineHub, pubsub: adapters.pubsub, log: o.log });
   const egressFetch = createEgressFetch(egressRelay);
   const streams = createStreamBroker({
     db,
@@ -746,21 +797,35 @@ export function buildEngine(o: EngineOptions) {
   const brainLink = hubBrainLink({ hub: machineHub, pubsub: adapters.pubsub });
   /**
    * A computer turn's permission profile (ADR 0053 §3), the same for Claude Code and Codex: a mission run
-   * keeps its own (plan before Start and while a write item is live, work otherwise; ADR 0044); every other
-   * run works, whoever woke it (ADR 0109: one permission model, the agent's own). Its own branches are
-   * agentes/<handle>/… (what the git proxy accepts). It carries how much the agent asks when that isn't the default
-   * (ADR 0173); a mission's turn follows the mission's own setting.
+   * keeps its own (plan before Start and while a write item is live, work otherwise; ADR 0044); a turn in a code
+   * session's worktree only reads (plan) while another turn or task of the session changes its files (ADR 0215 §15,
+   * one writer at a time); every other run works, whoever woke it (ADR 0109: one permission model, the agent's own).
+   * Its own branches are agentes/<handle>/… (what the git proxy accepts). It carries how much the agent asks when that
+   * isn't the default (ADR 0173); a mission's turn follows the mission's own setting.
    */
-  const turnPermissions = async (turn: BrainTurn): Promise<BrainTurnRequest["permissions"]> =>
-    // The team's right hand on a plan, and a run an app's message started: our tools and nothing else (ADR 0137 §4,
-    // ADR 0252).
-    (await locksTurn(db, await getAgentCached(db, turn.orgId, turn.agentId), turn))
-      ? RIGHT_HAND_TURN
-      : ((await missionTurnPermissions(db, turn)) ?? {
-          mode: "work",
-          branchPrefix: `agentes/${(await agentScope(turn)).handle}/`,
-          ...asksOf(await approvalsLevelOf(db, turn.orgId, turn.agentId)),
-        });
+  const turnPermissions = async (turn: BrainTurn): Promise<BrainTurnRequest["permissions"]> => {
+    const agent = await getAgentCached(db, turn.orgId, turn.agentId);
+    const lock = await turnLock(db, agent, { ...turn, machineId: turn.session?.machineId, computer: true });
+    const asks = () => approvalsLevelOf(db, turn.orgId, turn.agentId).then(asksOf);
+    const ownBranches = async () => `agentes/${(await agentScope(turn)).handle}/`;
+    // A turn in a code session's worktree only reads while another turn or task of the session holds its write
+    // (ADR 0215 §15): one indexed read, for those turns alone.
+    const placed = turn.session?.codeSession === true;
+    const reads = placed && (await codeSessionTurnPermissions(db, turn)) === "plan";
+    // "Files only" keeps Claude Code's file tools (its `--tools` allowlist); a CLI that can't be held to its files
+    // gets the locked turn, with our file tools (ADR 0252 addendum 2026-12-03). So does its turn that only reads in a
+    // code session: Claude Code's `files` turn edits by itself and its `plan` turn has a shell with the agent's
+    // secrets, which "Files only" never gives, while our file tools refuse that turn's writes (ADR 0215 §15).
+    if (lock === "files" && agent?.brain === "claude_code" && !reads) return { mode: "files", ...(await asks()) };
+    // The team's right hand on a plan, a run outside text feeds (an app's message or a plain webhook's calls), and an
+    // agent whose Run code or computer's Commands switch is off: our tools and nothing else (ADR 0137 §4, ADR 0252 and
+    // its addenda).
+    if (lock) return RIGHT_HAND_TURN;
+    if (reads) return { mode: "plan", branchPrefix: await ownBranches(), ...(await asks()) };
+    // A code session's conversation is never a mission's: its turns don't look for one.
+    const mission = placed ? null : await missionTurnPermissions(db, turn);
+    return mission ?? { mode: "work", branchPrefix: await ownBranches(), ...(await asks()) };
+  };
   // Before a chat turn on a connected machine: the agent's checkouts updated through the git proxy, the turn
   // started in the repository it is about, and the "# Your code" block (ADR 0024 addendum).
   const prepareCode = (turn: Parameters<typeof prepareAgentCode>[1]) => {
@@ -786,6 +851,7 @@ export function buildEngine(o: EngineOptions) {
         permissions: turnPermissions,
         keepAlive: !run.background,
         prepare: prepareCode,
+        ownMcp: (turn, agent, warm, signal) => ownMcpFields({ db, vault, hub: machineHub }, turn, agent, warm, signal),
       }),
     codex: (_agent, run, setup) =>
       new CodexBrain({
@@ -910,6 +976,8 @@ export function buildEngine(o: EngineOptions) {
     email: adapters.email,
     emailArt: o.emailArt ?? emailArtAt(config.PUBLIC_URL),
     push: adapters.push,
+    // Product analytics' collector (ADR 0274), only with `ANALYTICS_API_URL`.
+    productAnalytics: adapters.productAnalytics,
     // Browsers (ADR 0071): full text, encrypted to the browser.
     webPush: adapters.webPush,
     // A push not waiting on the person holds while they have the app open (ADR 0071 §7).
@@ -918,6 +986,8 @@ export function buildEngine(o: EngineOptions) {
     pushServer: new URL(config.PUBLIC_URL).origin,
     storage,
     artifacts,
+    // The numbers people named that a database query reads (`kpis.ts`), when the server has a driver.
+    databases: { keyWrappers, databases: adapters.databases, resolveHost: o.resolveHost },
     // The image job places pictures on canvases through the documents this process hosts (ADR 0197).
     live,
     sandbox,
@@ -928,6 +998,7 @@ export function buildEngine(o: EngineOptions) {
     // External Vault sources synced every few minutes (ADR 0144).
     vault,
     mail: adapters.mail,
+    siteIcons: o.siteIcons,
     // An agent's GIF after a light reply (ADR 0091): none without the server's GIF provider.
     gifs: adapters.gifs ?? null,
     log: o.log,
@@ -940,6 +1011,7 @@ export function buildEngine(o: EngineOptions) {
     // Tools on demand (ADR 0043): each run lists what the judge expects it to need; the rest behind `find_tools`.
     toolsOnDemand: o.toolsOnDemand ?? true,
     warmBrowser,
+    keepPicture,
     brains,
     prepareCode,
     // An image Codex's own tool made on the agent's computer goes to the Drive, as a shared screenshot does.
@@ -1038,6 +1110,8 @@ export function buildEngine(o: EngineOptions) {
     jevKey,
     /** Likewise: the server's GitHub App (ADR 0156). */
     githubApp,
+    /** That app and GitHub's REST API, for the poller on a server GitHub's webhook doesn't reach. */
+    githubAccess: githubAppAccess,
     /** Likewise: the speech engines, read before the first voice message. */
     speech,
     /** The helper on this computer (null on agentes.chat's servers). */

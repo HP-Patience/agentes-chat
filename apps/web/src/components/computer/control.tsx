@@ -1,3 +1,4 @@
+import { noteLooksSecret } from "@agenteschat/client";
 import { MAX_MESSAGE_LENGTH } from "@agenteschat/client/lib/message-length";
 import { Button, isApple, Locked, onScreenKeyboard, overLimit, Textarea } from "@agenteschat/ui";
 import { type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -31,11 +32,13 @@ const CONTROL =
  * controle?" and sends nothing there. The question stays through more clicks and keys, so the person knows they aren't
  * in control; only Cancelar, Esc or taking control close it, and the next try asks again. Keys and pastes count with
  * the focus anywhere in the stage's dialog but a field (a control keeps its Enter, Space and arrows), and shortcuts
- * stay the browser's (`aimsAtScreen`). `offer`: watching, live, and nothing else in the way.
+ * stay the browser's (`aimsAtScreen`). `offer`: watching, live, and nothing else in the way. `take`: the agent is idle,
+ * so nothing is interrupted and a click or a tap takes control with no question (a key still asks: it may be a slip).
  */
-export function useAskControl(offer: boolean) {
+export function useAskControl(offer: boolean, take?: (() => void) | false) {
   const head = useDialogHead();
   const [asking, setAsking] = useState(false);
+  const press = () => (take ? take() : setAsking(true));
   const tapAt = useRef<{ x: number; y: number } | null>(null);
   const stageEl = useRef<HTMLElement | null>(null);
   const ref = useCallback((el: HTMLElement | null) => {
@@ -97,13 +100,12 @@ export function useAskControl(offer: boolean) {
           }
           if (e.button !== 0) return;
           e.currentTarget.focus({ preventScroll: true });
-          setAsking(true);
+          press();
         },
         onPointerUp: (e: PointerEvent<HTMLElement>) => {
           const at = tapAt.current;
           tapAt.current = null;
-          if (e.pointerType === "touch" && at && Math.hypot(e.clientX - at.x, e.clientY - at.y) < TAP_SLOP_PX)
-            setAsking(true);
+          if (e.pointerType === "touch" && at && Math.hypot(e.clientX - at.x, e.clientY - at.y) < TAP_SLOP_PX) press();
         },
         onPointerCancel: () => {
           tapAt.current = null;
@@ -111,6 +113,28 @@ export function useAskControl(offer: boolean) {
       }
     : { ref };
   return { asking: open, cancel, stage };
+}
+
+/** Take control on the picture of an agent that is idle; while it works the button is in the head. */
+export function TakeOnPicture({
+  label,
+  title,
+  pending,
+  onTake,
+}: {
+  label: string;
+  /** Why it is the browser alone, when it is. */
+  title?: string | undefined;
+  pending: boolean;
+  onTake: () => void;
+}) {
+  return (
+    <span className="cmp-over">
+      <Button variant="primary" icon="person" title={title} loading={pending} onClick={onTake}>
+        {label}
+      </Button>
+    </span>
+  );
 }
 
 /** The question's buttons: take control (when this person may), and Cancelar under it (Fechar when it only says so). */
@@ -128,12 +152,13 @@ export function AskActions({ take, onCancel }: { take?: ReactNode; onCancel: () 
 
 /**
  * Pronto or Devolver, under the screen or the page for as long as the person is in control: one click hands back.
- * "Deixar um recado" opens a word to the agent, which it reads as the person's own, in the title's place. Where the
- * request asked the person something (`handoffWantsWords`) it is open from the start. Only that link and a click in the
- * note take the keys: a press anywhere else in the bar leaves them on the screen or the page, where Enter stays the
- * page's. Open, it is one line that grows as it wraps (`.brw-ac__note`). Enter hands back as in the chat, while
- * Shift+Enter, an input method's Enter and a phone's return key add a line, and Esc closes it empty, the keys back
- * where they were.
+ * "Deixar um recado" opens a word to the agent, which it reads as the person's own, in the title's place. It is never
+ * open from the start: an open box under the page read as the place to type a code or a password. Only that link and
+ * a click in the note take the keys: a press anywhere else in the bar leaves them on the screen or the page, where
+ * Enter stays the page's. Open, it is one line that grows as it wraps (`.brw-ac__note`). Enter hands back as in the
+ * chat, while Shift+Enter, an input method's Enter and a phone's return key add a line, and Esc closes it empty, the
+ * keys back where they were. A note shaped like a code or a password (`noteLooksSecret`) isn't sent at once: the bar
+ * says so and offers to type it in the page (`onTypeInPage`), or to send it anyway.
  */
 export function HandBackFoot({
   title,
@@ -141,7 +166,8 @@ export function HandBackFoot({
   grammar,
   note,
   onNote,
-  noteFirst,
+  hint,
+  onTypeInPage,
   pending,
   locked = false,
   onBack,
@@ -153,8 +179,10 @@ export function HandBackFoot({
   /** Absent: no note (a shared profile goes back to its agents, not to one). */
   note?: string;
   onNote?: (note: string) => void;
-  /** The note open from the start. */
-  noteFirst: boolean;
+  /** A line over the bar: where a code or a password goes. */
+  hint?: string;
+  /** Types the words into the page's focused field. */
+  onTypeInPage?: (text: string) => void;
   pending: boolean;
   /** The other way out is on its way: the whole bar waits, its button with no spinner of its own. */
   locked?: boolean;
@@ -164,13 +192,26 @@ export function HandBackFoot({
 }) {
   const { t } = useTranslation();
   // A note written before "Não consegui" opens again with it: nothing goes to the agent out of sight.
-  const [writing, setWriting] = useState(noteFirst || Boolean(note?.trim()));
+  const [writing, setWriting] = useState(Boolean(note?.trim()));
+  // The note that was held back for looking like a code or a password; changing it lifts that.
+  const [held, setHeld] = useState<string | null>(null);
   const keysWere = useRef<HTMLElement | null>(null);
   const noted = writing && note !== undefined;
+  const warned = noted && held !== null && held === note;
   const limit = useTextLimit(MAX_MESSAGE_LENGTH);
   const tooLong = noted && overLimit(note, limit);
-  const back = () => {
-    if (!pending && !tooLong) onBack();
+  const back = (anyway = false) => {
+    if (pending || tooLong) return;
+    if (!anyway && noted && noteLooksSecret(note)) return setHeld(note);
+    onBack();
+  };
+  const typeIn = () => {
+    if (!noted || !onTypeInPage) return;
+    onTypeInPage(note.trim());
+    onNote?.("");
+    setHeld(null);
+    setWriting(false);
+    keysWere.current?.focus({ preventScroll: true });
   };
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: a press on the bar keeps the keys where they are
@@ -180,6 +221,12 @@ export function HandBackFoot({
         if (!(e.target instanceof HTMLTextAreaElement)) e.preventDefault();
       }}
     >
+      {hint && !warned && <p className="brw-ac__hint">{hint}</p>}
+      {warned && (
+        <p className="brw-ac__warn" role="alert">
+          {t("browser.inCard.noteSecret")}
+        </p>
+      )}
       <Locked when={pending || locked}>
         <div className="brw-ac__row ac-tailrow">
           {noted ? (
@@ -194,7 +241,7 @@ export function HandBackFoot({
               aria-label={t("browser.inCard.backLabel", grammar)}
               limit={limit}
               onKeyDown={(e) => {
-                if (e.key === "Escape" && !noteFirst && !note.trim()) {
+                if (e.key === "Escape" && !note.trim()) {
                   setWriting(false);
                   keysWere.current?.focus({ preventScroll: true });
                 }
@@ -220,12 +267,32 @@ export function HandBackFoot({
               )}
             </>
           )}
-          <span className="brw-ac__ways ac-tail">
-            {other}
-            <Button size="sm" variant="primary" icon="check" disabled={tooLong} loading={pending} onClick={back}>
-              {label}
-            </Button>
-          </span>
+          {warned ? (
+            <span className="brw-ac__ways ac-tail">
+              <Button size="sm" variant="ghost" loading={pending} onClick={() => back(true)}>
+                {t("browser.inCard.sendAnyway")}
+              </Button>
+              {onTypeInPage && (
+                <Button size="sm" variant="primary" onClick={typeIn}>
+                  {t("browser.inCard.typeInPage")}
+                </Button>
+              )}
+            </span>
+          ) : (
+            <span className="brw-ac__ways ac-tail">
+              {other}
+              <Button
+                size="sm"
+                variant="primary"
+                icon="check"
+                disabled={tooLong}
+                loading={pending}
+                onClick={() => back()}
+              >
+                {label}
+              </Button>
+            </span>
+          )}
         </div>
       </Locked>
     </div>

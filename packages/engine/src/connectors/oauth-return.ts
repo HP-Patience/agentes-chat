@@ -24,12 +24,19 @@ export const DESKTOP_OAUTH_RETURN = "desktop:";
  */
 export const DESKTOP_OAUTH_REDIRECT = "agenteschat://desktop/connectors/oauth";
 
+/**
+ * Stored as the state's `returnTo` when a `connect` page of the outside chat (ADR 0187 §12) started the authorization:
+ * the browser there has no session of ours either, so the callback hands the code and state to `/v`, whose tab holds
+ * the page's session and finishes with it (`POST /view/connect/complete`).
+ */
+export const VIEW_OAUTH_RETURN = "view:";
+
 const sitePath = (input: string | undefined): input is string =>
   Boolean(input?.startsWith("/") && !input.startsWith("//") && !input.startsWith("/\\"));
 
 /** A safe `returnTo`: an app's marker, or a path on our site (never another host); "/" otherwise. */
 export function oauthReturnTo(input: string | undefined): string {
-  if (input === APP_OAUTH_RETURN) return APP_OAUTH_RETURN;
+  if (input === APP_OAUTH_RETURN || input === VIEW_OAUTH_RETURN) return input;
   if (input?.startsWith(DESKTOP_OAUTH_RETURN)) {
     const path = input.slice(DESKTOP_OAUTH_RETURN.length);
     return DESKTOP_OAUTH_RETURN + (sitePath(path) ? path : "/");
@@ -39,6 +46,21 @@ export function oauthReturnTo(input: string | undefined): string {
 
 /** The authorization was started by the phone app. */
 export const isAppReturn = (returnTo: string) => returnTo === APP_OAUTH_RETURN;
+
+/** The authorization was started by a `connect` page of the outside chat. */
+export const isViewReturn = (returnTo: string) => returnTo === VIEW_OAUTH_RETURN;
+
+/**
+ * The page's address with what the provider sent back (or why it refused), in the fragment, which reaches no server
+ * and no log.
+ */
+export function viewOAuthRedirect(base: string, input: { state?: string; code?: string; error?: string }): string {
+  const params = new URLSearchParams();
+  if (input.error) params.set("oauth_error", input.error);
+  if (input.state) params.set("oauth_state", input.state);
+  if (input.code) params.set("oauth_code", input.code);
+  return `${base.replace(/\/$/, "")}/v/connect#${params}`;
+}
 
 /** The authorization was started by the desktop app's window. */
 export const isDesktopReturn = (returnTo: string) => returnTo.startsWith(DESKTOP_OAUTH_RETURN);
@@ -82,6 +104,20 @@ export const DESKTOP_MAIL_STATE = "mail";
 /** The desktop app's deep link after a mailbox's return; no organization when the mailbox wasn't found. */
 export const desktopMailRedirect = (org: string | undefined, ok: boolean) =>
   desktopOAuthRedirect({ org: org ?? "", state: DESKTOP_MAIL_STATE, code: ok ? "connected" : "failed" });
+
+/**
+ * GitHub's returns for the GitHub App (apps/server github-app.ts: installing it, creating the server's own) ride the
+ * same link. The callback has finished already, so the link only says how it went: `state=github_app` with
+ * `code=installed|created`, or `error=` the web's `github_app_error` reason. apps/web DesktopConnectorPage.tsx reads it.
+ */
+export const DESKTOP_GITHUB_APP_STATE = "github_app";
+
+/** The desktop app's deep link after a GitHub App return; no organization when the return names none. */
+export const desktopGitHubAppRedirect = (org: string | undefined, result: { code: string } | { error: string }) =>
+  desktopOAuthRedirect({ org: org ?? "", state: DESKTOP_GITHUB_APP_STATE, ...result });
+
+/** The organization a path on our site is in (`/org/<id>/…`). */
+export const orgInPath = (path: string) => /^\/org\/([^/?#]+)/.exec(path)?.[1];
 
 function withParams(link: string, input: { org?: string; state?: string; code?: string; error?: string }) {
   const url = new URL(link);

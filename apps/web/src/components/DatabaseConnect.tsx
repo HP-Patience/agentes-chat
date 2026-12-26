@@ -31,6 +31,7 @@ import {
   Dialog,
   DialogBody,
   DialogFooter,
+  Disclosure,
   Field,
   Icon,
   Input,
@@ -50,7 +51,7 @@ import { FlowTitle } from "@/components/FlowTitle";
 import { LoadingList, useStepText } from "@/components/Loading";
 import { CommandBlock } from "@/components/machine-bits";
 import { useOrg } from "@/components/org-context";
-import { reviewNote, ToolReview, type ToolReviewState } from "@/components/ToolReview";
+import { ToolReview, type ToolReviewState } from "@/components/ToolReview";
 import { useEdited } from "@/hooks/useEdited";
 import { useToast } from "@/lib/toast";
 
@@ -107,7 +108,6 @@ export function DatabaseConnectFlow({
       onOpenChange={(o) => !o && onClose()}
       title={<FlowTitle tile={<DatabaseIcon size="lg" />}>{title}</FlowTitle>}
       closeLabel={t("common.close")}
-      width={620}
       className="cflow"
     >
       <ol className="cflow__steps" aria-label={t("connectFlow.steps")}>
@@ -313,12 +313,7 @@ function ConnectStep({
             <Icon name="info" size={14} />
             <span>{t("database.dedicated")}</span>
           </p>
-          <details
-            className="cflow__more"
-            open={advanced}
-            onToggle={(e) => setAdvanced((e.currentTarget as HTMLDetailsElement).open)}
-          >
-            <summary>{t("mail.advanced")}</summary>
+          <Disclosure summary={t("mail.advanced")} className="cflow__more" open={advanced} onOpenChange={setAdvanced}>
             <div className="cflow__key">
               <p className="small muted">{t("database.advancedText")}</p>
               <div className="mail-host">
@@ -375,7 +370,7 @@ function ConnectStep({
                 />
               </Field>
             </div>
-          </details>
+          </Disclosure>
           {error && <Alert>{codeAndBold(t(`database.error.${error}`))}</Alert>}
         </DialogBody>
       </Locked>
@@ -457,7 +452,6 @@ function ActionsStep({
 }) {
   const { t } = useTranslation();
   const { org } = useOrg();
-  const toast = useToast();
   const { update } = useDatabaseAction(org.id);
   const tools = databaseReviewTools(t, connection);
   const [state, setState] = useState<ToolReviewState>({ levels: {}, decided: new Set() });
@@ -473,17 +467,11 @@ function ActionsStep({
         <DialogBody className="cflow__body tr-body">
           {connection.canWrite && <Alert tone="neutral">{t("database.canWrite")}</Alert>}
           <p className="muted cflow__text">{t("database.toolsLead", { name: connection.label })}</p>
-          <ToolReview
-            name={connection.label}
-            tools={tools}
-            state={state}
-            onChange={setState}
-            onMoved={(m) => toast.show(m)}
-          />
+          <ToolReview name={connection.label} tools={tools} state={state} onChange={setState} />
           {update.isError && <Alert>{t("mail.actionsError")}</Alert>}
         </DialogBody>
       </Locked>
-      <DialogFooter bar note={reviewNote(t, tools, state)}>
+      <DialogFooter bar note={t("toolReview.later")}>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
         <Button variant="primary" disabled={update.isPending} loading={update.isPending} onClick={next}>
           {t("connectFlow.next")}
@@ -648,14 +636,17 @@ function RulesStep({
       <Locked when={save.isPending}>
         <DialogBody className="cflow__body">
           <p className="muted cflow__text">{t("database.rulesLead", { name: connection.label })}</p>
+          {/* Which agent's rules show: a switch, not a form's choice, so a wrapper keeps the body from filling it. */}
           {agents.length > 1 && (
-            <Segmented
-              size="sm"
-              label={t("mail.rulesAgent")}
-              value={agentId}
-              onValueChange={setAgentId}
-              options={agents.map((a) => ({ value: a.id, label: a.name }))}
-            />
+            <div>
+              <Segmented
+                size="sm"
+                label={t("mail.rulesAgent")}
+                value={agentId}
+                onValueChange={setAgentId}
+                options={agents.map((a) => ({ value: a.id, label: a.name }))}
+              />
+            </div>
           )}
           {agent && (
             <AgentRules
@@ -967,7 +958,7 @@ export function DatabaseScopeDialog({
           : undefined
       }
       closeLabel={t("common.close")}
-      width={confirming ? 440 : 520}
+      size={confirming ? "sm" : "md"}
     >
       {confirming ? (
         <DialogFooter>
@@ -1055,7 +1046,7 @@ export function DatabaseReconnectDialog({
       title={t("database.reconnectTitle", { name: connection?.label ?? "" })}
       description={t("database.reconnectText", { user: connection?.username ?? "" })}
       closeLabel={t("common.close")}
-      width={480}
+      size="sm"
     >
       <form
         style={{ display: "contents" }}
@@ -1116,7 +1107,7 @@ export function DatabaseDisconnectDialog({
       title={t("connectors.disconnectTitle", { name })}
       description={using > 0 ? t("connectors.disconnectText", { count: using }) : t("connectors.disconnectTextNone")}
       closeLabel={t("common.close")}
-      width={440}
+      size="sm"
     >
       <DialogFooter>
         <Button onClick={onClose}>{t("common.cancel")}</Button>

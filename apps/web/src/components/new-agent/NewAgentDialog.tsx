@@ -76,11 +76,12 @@ import { useConnectAi } from "@/components/connect-ai-context";
 import { MailIcon } from "@/components/MailConnect";
 import { useMediaQuery } from "@/components/NavDrawer";
 import { useOrg } from "@/components/org-context";
-import { agentCoverOptions, facePool } from "@/components/Sky";
+import { agentCoverGround, agentCoverOptions, facePool } from "@/components/Sky";
 import { useTextLimit } from "@/hooks/useTextLimit";
 import {
   BLANK_LOOK,
   type CardLevel,
+  cardLevelFor,
   freeHandle,
   handleForName,
   PERSONAL_STARTERS,
@@ -150,13 +151,6 @@ export interface Draft {
   channels?: string[];
   mail?: Record<string, CardLevel>;
   routine?: boolean;
-}
-
-/** The level an app comes onto the card at: write for a person's own agent, a team's at its role's (else read). */
-function cardLevelFor(personal: boolean, role: RoleId | null, appId: string): CardLevel | null {
-  if (personal) return "write";
-  const level = (ROLE_DEFAULTS[role ?? "custom"].levels as Record<string, Level>)[appId];
-  return level === "none" ? null : level === "write" ? "write" : "read";
 }
 
 /** The ready-made words of a starting point: a personal starter's (`teamTemplates.agents`) or a role's. */
@@ -938,7 +932,7 @@ export function NewAgentDialog({
         ) : undefined
       }
       closeLabel={t("common.close")}
-      width={1000}
+      size="lg"
       className="nac"
       onEscapeKeyDown={(e) => {
         // Esc closes the look first, then the dialog.
@@ -1040,6 +1034,7 @@ export function NewAgentDialog({
                       name={name || t("newAgentCard.zero")}
                       size="xl"
                       framed={false}
+                      ground={agentCoverGround(look.color as AgentColor)}
                       reactionKey={REACTION}
                     />
                   </span>
@@ -1630,7 +1625,7 @@ function SkillDialog({
         </span>
       }
       closeLabel={t("common.close")}
-      width={460}
+      size="sm"
       className="nac-app"
     >
       <DialogBody>
@@ -1693,7 +1688,7 @@ function AppLevelDialog({
         agentName ? t("newAgentCard.app.lead", { ...g, app: name }) : t("newAgentCard.app.leadBlank", { app: name })
       }
       closeLabel={t("common.close")}
-      width={460}
+      size="sm"
       className="nac-app"
     >
       <DialogBody>
@@ -1800,7 +1795,14 @@ export function AgentFlight({ flight, onDone }: { flight: Flight; onDone: () => 
       style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
       aria-hidden="true"
     >
-      <AgentAvatar appearance={flight.look} name="" size="xl" framed={false} />
+      {/* It leaves the cover as it stood there: its ink changes once it lands, never as it takes off. */}
+      <AgentAvatar
+        appearance={flight.look}
+        name=""
+        size="xl"
+        framed={false}
+        ground={agentCoverGround(flight.look.color as AgentColor)}
+      />
     </div>,
     document.body,
   );
